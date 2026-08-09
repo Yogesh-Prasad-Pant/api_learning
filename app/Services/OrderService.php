@@ -47,16 +47,19 @@ class OrderService
                 $shop = Shop::findOrFail($shopId);
 
                 $subtotal = 0;
+                $totalCommissionAmount = 0;
                 $orderItemsData = [];
+                /** @var ShopProduct|null $shopProduct */
+                $productIds = $items->pluck('shop_product_id');
+                $shopProducts = ShopProduct::whereIn('id', $productIds)
+                        ->where('shop_id', $shopId)
+                        ->lockForUpdate()
+                        ->get()
+                        ->keyBy('id');
 
                 // Verify availability & stock with pessimistic locking per shop product
                 foreach ($items as $item) {
-                    /** @var ShopProduct|null $shopProduct */
-                    $shopProduct = ShopProduct::where('id', $item->shop_product_id)
-                        ->where('shop_id', $shopId)
-                        ->lockForUpdate()
-                        ->first();
-
+                    $shopProduct = $shopProducts->get($item->shop_product_id);
                     if (! $shopProduct || ! $shopProduct->is_available || $shopProduct->stock < $item->quantity) {
                         $productName = $item->shopProduct->product->name ?? 'Product';
                         throw ValidationException::withMessages([
@@ -68,6 +71,9 @@ class OrderService
                     $itemTotal = $unitPrice * $item->quantity;
                     $subtotal += $itemTotal;
 
+                    $itemCommissionRate = $shopProduct->product->category->effective_commission ?? 0.00;
+                    $itemCommissionAmount = ($itemTotal * $itemCommissionRate)/100;
+                    $totalCommissionAmount += $itemCommissionAmount;
                     $orderItemsData[] = [
                         'shop_product' => $shopProduct,
                         'product_id'   => $shopProduct->id,
@@ -81,24 +87,15 @@ class OrderService
                 }
 
                 // Calculate commission via product category hierarchy
-                $firstProduct = $items->first()->shopProduct->product ?? null;
-                $commissionRate = $firstProduct->category->effective_commission ?? 0.00;
-
                 $shippingCost = 0.00;
                 $discountAmount = 0.00;
                 $totalPrice = $subtotal + $shippingCost - $discountAmount;
 
-                $commissionAmount = ($totalPrice * $commissionRate) / 100;
+                $effectiveOrderCommissionRate = $totalPrice > 0 ? ($totalCommissionAmount / $totalPrice) * 100 : 0.00;
                 $vendorEarning = $totalPrice - $commissionAmount;
 
-                $shippingAddress = is_array($validatedData['shipping_address'])
-                    ? json_encode($validatedData['shipping_address'])
-                    : $validatedData['shipping_address'];
-
-                $billingAddressRaw = $validatedData['billing_address'] ?? $validatedData['shipping_address'];
-                $billingAddress = is_array($billingAddressRaw)
-                    ? json_encode($billingAddressRaw)
-                    : $billingAddressRaw;
+                $shippingAddress = $validatedData['shipping_address'];
+                $billingAddress = $validatedData['billing_address'] ?? $validatedData['shipping_address'];
 
                 // Create Order record for this specific vendor
                 $order = Order::create([
@@ -108,8 +105,8 @@ class OrderService
                     'shipping_cost'     => $shippingCost,
                     'discount_amount'   => $discountAmount,
                     'total_price'       => $totalPrice,
-                    'commission_rate'   => $commissionRate,
-                    'commission_amount' => $commissionAmount,
+                    'commission_rate'   => $effectiveOrderCommissionRate,
+                    'commission_amount' => $totalCommissionAmount,
                     'vendor_earning'    => $vendorEarning,
                     'status'            => 'pending',
                     'payment_status'    => $validatedData['payment_method'] === 'cod' ? 'unpaid' : 'paid',
