@@ -4,7 +4,6 @@ namespace App\Services;
 
 use App\Models\Cart;
 use App\Models\Order;
-use App\Models\OrderItem;
 use App\Models\Shop;
 use App\Models\ShopProduct;
 use App\Notifications\AdminNewOrderNotification;
@@ -41,27 +40,42 @@ class OrderService
 
             // Group items by shop_id for multi-vendor splitting
             $groupedItems = $cart->items->groupBy('shop_id');
+            
+            // Bulk validate all shops exist in 1 query
+            $shops = Shop::whereIn('id', $groupedItems->keys())
+                ->get()
+                ->keyBy('id');
+
             $orders = [];
 
             foreach ($groupedItems as $shopId => $items) {
-                $shop = Shop::findOrFail($shopId);
+                if (! $shops->has($shopId)) {
+                    throw ValidationException::withMessages([
+                        'shop' => ["Shop ID {$shopId} no longer exists."],
+                    ]);
+                }
 
                 $subtotal = 0;
                 $totalCommissionAmount = 0;
                 $orderItemsData = [];
-                /** @var ShopProduct|null $shopProduct */
-                $productIds = $items->pluck('shop_product_id');
-                $shopProducts = ShopProduct::whereIn('id', $productIds)
-                        ->where('shop_id', $shopId)
-                        ->lockForUpdate()
-                        ->get()
-                        ->keyBy('id');
+                $itemsToCreate = [];
 
-                // Verify availability & stock with pessimistic locking per shop product
+                // Eager lock all required shop products + eager load relations to prevent N+1
+                $productIds = $items->pluck('shop_product_id');
+                $shopProducts = ShopProduct::with(['product.category'])
+                    ->whereIn('id', $productIds)
+                    ->where('shop_id', $shopId)
+                    ->lockForUpdate()
+                    ->get()
+                    ->keyBy('id');
+
+                // Verify availability & calculate pricing
                 foreach ($items as $item) {
+                    /** @var ShopProduct|null $shopProduct */
                     $shopProduct = $shopProducts->get($item->shop_product_id);
+
                     if (! $shopProduct || ! $shopProduct->is_available || $shopProduct->stock < $item->quantity) {
-                        $productName = $item->shopProduct->product->name ?? 'Product';
+                        $productName = $shopProduct->product->name ?? 'Product';
                         throw ValidationException::withMessages([
                             'stock' => ["Item '{$productName}' is out of stock or unavailable."],
                         ]);
@@ -72,27 +86,31 @@ class OrderService
                     $subtotal += $itemTotal;
 
                     $itemCommissionRate = $shopProduct->product->category->effective_commission ?? 0.00;
-                    $itemCommissionAmount = ($itemTotal * $itemCommissionRate)/100;
+                    $itemCommissionAmount = ($itemTotal * $itemCommissionRate) / 100;
                     $totalCommissionAmount += $itemCommissionAmount;
+
                     $orderItemsData[] = [
                         'shop_product' => $shopProduct,
-                        'product_id'   => $shopProduct->id,
-                        'product_name' => $shopProduct->product->name ?? 'Product',
-                        'product_sku'  => $shopProduct->product->slug ?? ('SKU-' . $shopProduct->id),
                         'quantity'     => $item->quantity,
-                        'unit_price'   => $unitPrice,
-                        'total_price'  => $itemTotal,
-                        'attributes'   => $item->attributes,
+                    ];
+
+                    $itemsToCreate[] = [
+                        'product_id'       => $shopProduct->id,
+                        'product_name'     => $shopProduct->product->name ?? 'Product',
+                        'product_sku'      => $shopProduct->product->slug ?? ('SKU-' . $shopProduct->id),
+                        'quantity'         => $item->quantity,
+                        'unit_price'       => $unitPrice,
+                        'total_item_price' => $itemTotal,
+                        'attributes'       => $item->attributes,
                     ];
                 }
 
-                // Calculate commission via product category hierarchy
                 $shippingCost = 0.00;
                 $discountAmount = 0.00;
                 $totalPrice = $subtotal + $shippingCost - $discountAmount;
 
                 $effectiveOrderCommissionRate = $totalPrice > 0 ? ($totalCommissionAmount / $totalPrice) * 100 : 0.00;
-                $vendorEarning = $totalPrice - $commissionAmount;
+                $vendorEarning = $totalPrice - $totalCommissionAmount;
 
                 $shippingAddress = $validatedData['shipping_address'];
                 $billingAddress = $validatedData['billing_address'] ?? $validatedData['shipping_address'];
@@ -118,23 +136,11 @@ class OrderService
                     'customer_note'     => $validatedData['customer_note'] ?? null,
                 ]);
 
-                // Insert OrderItems and deduct inventory stock
-                $itemsToCreate = [];
+                // Create OrderItems in batch via relation (preserves Eloquent $casts)
+                $order->orderItems()->createMany($itemsToCreate);
 
+                // Update inventory stock for each product
                 foreach ($orderItemsData as $itemData) {
-                    $itemsToCreate[] = [
-                        'order_id'         => $order->id,
-                        'product_id'       => $itemData['product_id'],
-                        'product_name'     => $itemData['product_name'],
-                        'product_sku'      => $itemData['product_sku'],
-                        'quantity'         => $itemData['quantity'],
-                        'unit_price'       => $itemData['unit_price'],
-                        'total_item_price' => $itemData['total_price'],
-                        'attributes'       => is_array($itemData['attributes']) ? json_encode($itemData['attributes']) : $itemData['attributes'],
-                        'created_at'       => now(),
-                        'updated_at'       => now(),
-                    ];
-
                     /** @var ShopProduct $shopProduct */
                     $shopProduct = $itemData['shop_product'];
                     $newStock = $shopProduct->stock - $itemData['quantity'];
@@ -145,9 +151,7 @@ class OrderService
                     ]);
                 }
 
-                OrderItem::insert($itemsToCreate);
-
-                // Load shop along with its single owner admin using correct 'owner' relation
+                // Eager load relations for the return payload
                 $orders[] = $order->load(['orderItems', 'shop.owner']);
             }
 
@@ -159,10 +163,8 @@ class OrderService
 
         // 2. Dispatch Notifications AFTER DB transaction commits safely
         foreach ($createdOrders as $order) {
-            // A. Send Order Confirmation to Customer
             $user->notify(new OrderPlacedNotification($order));
 
-            // B. Send AdminNewOrderNotification directly to the shop owner (Admin model)
             if ($order->shop && $order->shop->owner) {
                 $order->shop->owner->notify(new AdminNewOrderNotification($order));
             }
@@ -177,6 +179,8 @@ class OrderService
     public function cancelOrder(Order $order, string $reason): Order
     {
         $cancelledOrder = DB::transaction(function () use ($order, $reason) {
+            $order->loadMissing('orderItems');
+
             $order->update([
                 'status'              => 'cancelled',
                 'cancel_status'       => 'approved',
@@ -185,29 +189,27 @@ class OrderService
                 'cancelled_at'        => now(),
             ]);
 
-            // Restore stock specifically on the vendor's ShopProduct record
-            foreach ($order->orderItems as $item) {
-                if ($item->product_id) {
-                    $shopProduct = ShopProduct::where('shop_id', $order->shop_id)
-                        ->where('id', $item->product_id)
-                        ->withShop($order->shop_id)
-                        ->lockForUpdate()
-                        ->first();
+            $productIds = $order->orderItems->pluck('product_id')->filter();
 
-                    if ($shopProduct) {
-                        $newStock = $shopProduct->stock + $item->quantity;
-                        $shopProduct->update([
-                            'stock'        => $newStock,
-                            'is_available' => true,
-                        ]);
-                    }
+            // Lock all shop products for this order in a single batch query
+            $shopProducts = ShopProduct::where('shop_id', $order->shop_id)
+                ->whereIn('id', $productIds)
+                ->lockForUpdate()
+                ->get()
+                ->keyBy('id');
+
+            foreach ($order->orderItems as $item) {
+                if ($item->product_id && $shopProduct = $shopProducts->get($item->product_id)) {
+                    $shopProduct->update([
+                        'stock'        => $shopProduct->stock + $item->quantity,
+                        'is_available' => true,
+                    ]);
                 }
             }
 
-            return $order->fresh();
+            return $order->fresh(['orderItems', 'shop.owner']);
         });
 
-        // Dispatch status change and notify the amdin or shop  owners 
         if ($cancelledOrder->shop && $cancelledOrder->shop->owner) {
             $cancelledOrder->shop->owner->notify(new OrderStatusUpdatedNotification($cancelledOrder));
         }
