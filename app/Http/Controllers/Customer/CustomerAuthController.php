@@ -9,6 +9,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\ValidationException;
+use Illuminate\Support\Facades\RateLimiter;
 
 
 class CustomerAuthController extends Controller
@@ -18,7 +19,7 @@ class CustomerAuthController extends Controller
         $validated = $request->validate([
             'name'     => ['required', 'string', 'max:255'],
             'email'    => ['required', 'string', 'email', 'max:255', 'unique:users,email'],
-            'password' => ['required', 'string', 'min:6'],
+            'password' => ['required', 'string', 'min:8'],
             'phone'    => ['nullable', 'string', 'max:20', 'unique:users,phone'],
         ]);
         $phone = $request->filled('phone') ? trim($request->phone) : null;
@@ -44,16 +45,15 @@ class CustomerAuthController extends Controller
             'user'    => $user->only(['id', 'name', 'email', 'phone']),
         ], 201);
     }
-
     public function login(Request $request, CartService $cartService): JsonResponse
     {
         // 1. Basic validation
        $validated = $request->validate([
             'login'    => ['required', 'string'],
-            'password' => ['required', 'string', 'min:6'],
+            'password' => ['required', 'string'],
         ]);
 
-        $loginInput = trim($request->input('login'));
+        $loginInput = trim($validated['login']);
 
         // 2. Identify credential format
         $isEmail = filter_var($loginInput, FILTER_VALIDATE_EMAIL) !== false;
@@ -115,7 +115,7 @@ class CustomerAuthController extends Controller
             'email' => ['required', 'email', 'exists:users,email'],
         ]);
 
-        $resetToken = sprintf("%06d", mt_rand(1, 999999));
+        $resetToken = sprintf("%06d", random_int(1, 999999));
 
         DB::table('password_reset_tokens')->updateOrInsert(
             ['email' => $request->email],
@@ -123,6 +123,11 @@ class CustomerAuthController extends Controller
                 'token'      => Hash::make($resetToken),
                 'created_at' => now(),
             ]
+        );
+        RateLimiter::clear(
+            'password-reset:' . sha1(
+                strtolower(trim($request->email)) . '|' . $request->ip()
+            )
         );
 
         return response()->json([
@@ -132,18 +137,32 @@ class CustomerAuthController extends Controller
         ]);
     }
     public function resetPassword(Request $request): JsonResponse
-    {
+    {   
         $request->validate([
             'email'    => ['required', 'email', 'exists:users,email'],
             'token'    => ['required', 'string'],
-            'password' => ['required', 'string', 'min:6'],
+            'password' => ['required', 'string', 'min:8', 'confirmed'],
         ]);
+
+        $email = strtolower(trim($request->email));
+
+        $key = 'password-reset:' . sha1($email . '|' . $request->ip());
+
+        // Stop attempts after five failures.
+        if (RateLimiter::tooManyAttempts($key, 5)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Too many incorrect attempts. Please try again later.',
+                'retry_after' => RateLimiter::availableIn($key),
+            ], 429);
+        }
 
         $record = DB::table('password_reset_tokens')
             ->where('email', $request->email)
             ->first();
 
         if (! $record || ! Hash::check($request->token, $record->token)) {
+            RateLimiter::hit($key, 900);
             return response()->json([
                 'success' => false,
                 'message' => 'Invalid or expired reset code.',
@@ -158,10 +177,10 @@ class CustomerAuthController extends Controller
             ], 422);
         }
         $user = User::where('email', $request->email)->first();
-        $user->update(['password' =>Hash::make($request->password)]);
-
+        $user->update(['password' => $request->password]);
         DB::table('password_reset_tokens')->where('email', $request->email)->delete();
-
+        $user->tokens()->delete();
+        RateLimiter::clear($key);
         return response()->json([
             'success' => true,
             'message' => 'Password reset successfully! You can now log in.',

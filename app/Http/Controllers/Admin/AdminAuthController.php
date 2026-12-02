@@ -170,7 +170,8 @@ class AdminAuthController extends Controller
     }
 
 // function for updating the admins detail
-    public function updateProfile(Request $request){
+    public function updateProfile(Request $request)
+    {
 
         $admin = auth('admin')->user(); 
         $data = $request->validate([

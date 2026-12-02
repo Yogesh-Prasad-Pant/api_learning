@@ -12,12 +12,12 @@ use App\Http\Controllers\Customer\DashboardController as CustomerDashboardContro
 use App\Http\Controllers\Admin\CategoryController;
 // Public Customer Routes
 Route::get('/categories', [CategoryController::class, 'index']);
-
 Route::post('/register', [CustomerAuthController::class, 'register']);
 
 Route::middleware('throttle:5,1')->group(function () {
     Route::post('/login', [CustomerAuthController::class, 'login']);
     Route::post('/forgot-password', [CustomerAuthController::class, 'forgotPassword']);
+    Route::post('/reset-password', [CustomerAuthController::class, 'resetPassword']);
 });
 
 Route::post('/reset-password', [CustomerAuthController::class, 'resetPassword']);
