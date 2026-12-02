@@ -47,14 +47,13 @@ class CustomerAuthController extends Controller
 
     public function login(Request $request, CartService $cartService): JsonResponse
     {
-        $loginInput = trim($request->input('login'));
-        $request->merge(['login' => $loginInput]);
-
         // 1. Basic validation
-        $request->validate([
+       $validated = $request->validate([
             'login'    => ['required', 'string'],
             'password' => ['required', 'string', 'min:6'],
         ]);
+
+        $loginInput = trim($request->input('login'));
 
         // 2. Identify credential format
         $isEmail = filter_var($loginInput, FILTER_VALIDATE_EMAIL) !== false;
@@ -71,7 +70,7 @@ class CustomerAuthController extends Controller
         $user  = User::where($field, $loginInput)->first();
 
         // 4. Verify credentials
-        if (! $user || ! Hash::check($request->password, $user->password)) {
+        if (! $user || ! Hash::check($validated['password'], $user->password)) {
             throw ValidationException::withMessages([
                 'login' => ['Invalid credentials provided.'],
             ]);

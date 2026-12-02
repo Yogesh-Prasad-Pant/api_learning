@@ -13,22 +13,22 @@ return Application::configure(basePath: dirname(__DIR__))
         commands: __DIR__.'/../routes/console.php',
         health: '/up',
         then: function () {
-            // Generates: /api/customer/*
+            // Generates: /customer/*
             Route::middleware('api')
                 ->prefix('customer')
                 ->group(base_path('routes/customer.php'));
 
-            // Generates: /api/admin/*
+            // Generates: /admin/*
             Route::middleware('api')
                 ->prefix('admin')
                 ->group(base_path('routes/admin.php'));
 
-            // Generates: /api/admin/*
+            // Generates: /superadmin/*
             Route::middleware('api')
                 ->prefix('superadmin')
                 ->group(base_path('routes/superadmin.php'));
 
-            // Generates: /api/payments/*
+            // Generates: /payments/*
             Route::middleware('api')
                 ->prefix('payments')
                 ->group(base_path('routes/payment.php'));
