@@ -186,4 +186,25 @@ class CustomerAuthController extends Controller
             'message' => 'Password reset successfully! You can now log in.',
         ]);
     }
+    public function changePassword(Request $request):JsonResponse
+    {
+        $validated = $request->validate([
+            'old_password' => ['required', 'string'],
+            'new_password' => ['required', 'string', 'min:8', 'confirmed'],
+        ]);
+        $user = $request->user();
+        if(! Hash::check($validated['old_password'], $user->password)){
+            return response()->json([
+                'success' => false,
+                'message' => 'The current password is incorrect.',
+            ], 422);
+        }
+        $user->password = $validated['new_password'];
+        $user->save();
+        $user->tokens()->delete();
+        return response()->json([
+            'success' => true,
+            'message' => 'Password changed successfully.',
+        ], 200);
+    }
 }

@@ -20,12 +20,12 @@ Route::middleware('throttle:5,1')->group(function () {
     Route::post('/reset-password', [CustomerAuthController::class, 'resetPassword']);
 });
 
-Route::post('/reset-password', [CustomerAuthController::class, 'resetPassword']);
 Route::get('/shops/{slug}', [StorefrontController::class, 'show']);
 Route::get('/marketplace/products', [MarketplaceController::class, 'index']);
 
 // Protected Customer Routes
 Route::middleware('auth:sanctum')->group(function () {
+    Route::post('/change-password', [CustomerAuthController::class, 'changePassword']);
     Route::post('/logout', [CustomerAuthController::class, 'logout']);
     Route::get('/profile', [CustomerController::class, 'profile']);
     Route::post('/profile', [CustomerController::class, 'updateProfile']);
