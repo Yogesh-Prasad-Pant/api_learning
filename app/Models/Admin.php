@@ -61,7 +61,11 @@ class Admin extends Authenticatable
         }
     public function canOperate(): bool
     {
-        return $this->status === 'active' && $this->kyc_status === 'verified';
+        return $this->canManageBusiness();
+    }
+    public function canManageBusiness(): bool
+    {
+        return $this->status === 'active' && $this->kyc_status === 'verified' && $this->is_verified;
     }
     
     
