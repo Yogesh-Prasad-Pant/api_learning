@@ -141,6 +141,17 @@ class AdminAuthController extends Controller
        }
         return response()->json(['message' => 'Logged out successfully']);
     }
+// function get info of admin
+    // Get the currently authenticated admin's profile
+    public function me()
+    {
+        $admin = auth('admin')->user();
+
+        return response()->json([
+            'message' => 'Admin profile retrieved successfully',
+            'admin' => new AdminResource($admin),
+        ]);
+    }
 
 // function for changing password using old password
     public function changePassword(Request $request)
@@ -173,10 +184,10 @@ class AdminAuthController extends Controller
 
         $admin = auth('admin')->user(); 
         $data = $request->validate([
-            'name' => ['sometimes', 'string', 'max:255'],
-            'contact_no' => ['sometimes', 'string', 'max:15'],
-            'address' => ['sometimes', 'string'],
-            'email' => ['sometimes','email','unique:admins,email,' . $admin->id],
+            'name' => ['sometimes', 'required', 'string', 'max:255'],
+            'contact_no' => ['sometimes', 'required', 'string', 'min:7', 'max:15'],
+            'address' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'email' => ['sometimes', 'required', 'email', 'max:255', 'unique:admins,email,' . $admin->id],
         ]);
         $admin->update($data);
         $admin->refresh();

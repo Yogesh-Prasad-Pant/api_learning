@@ -24,6 +24,7 @@ Route::middleware('throttle:3,1')->group(function () {
 
 // Protected Vendor Admin Routes
 Route::middleware('auth:admin')->group(function () {
+    Route::get('/me',[AdminAuthController::class, 'me']);
     Route::post('/logout', [AdminAuthController::class, 'logout']);
     Route::post('/change-password', [AdminAuthController::class, 'changePassword']);
     Route::put('/update', [AdminAuthController::class, 'updateProfile']);
