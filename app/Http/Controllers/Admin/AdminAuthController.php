@@ -31,11 +31,12 @@ class AdminAuthController extends Controller
             $admin->contact_no = $request->contact_no;
             $admin->address = $request->address;
             $admin->role = 'admin';
-            $admin->status = 'pending';
+            $admin->status = 'active';
             $admin->email_verified_at = null;
             $admin->save();
        
-        return response()->json(['message' => 'Your application has been submitted and is waiting for Super Admin approval.'
+        return response()->json([
+            'message' => 'Admin registered successfully. You can now  log in.'
         ],201);
 
     }
@@ -110,18 +111,15 @@ class AdminAuthController extends Controller
             'email' => ['required', 'email'],
             'password' => ['required'],
         ]);
-        $admin = Admin::where('email', $request->email)->first();
-        if ($admin && Hash::check($request->password, $admin->password)) {
-            if($admin->status === 'pending'){
-                return response()->json(['message' => 'Access Denied. Your account status is: ' . $admin->status . '. Please wait for approval.'
-            ], 403);
-            }
-            if ($admin->status === 'suspended') {
-                 return response()->json(['message' => 'Your account has been suspended. Please contact the Super Admin.'], 403);
-            }
-            if($admin->email_verified_at == null){
-                return response()->json(['message'=> 'Please verify your email before logging in.'],403);
-            }
+        $admin = Admin::where('email', $credentials['email'])->first();
+        if ($admin && Hash::check($credentials['password'], $admin->password)) {
+            // if($admin->status === 'pending'){
+            //     return response()->json(['message' => 'Access Denied. Your account status is: ' . $admin->status . '. Please wait for approval.'
+            // ], 403);
+            // }
+            // if($admin->email_verified_at == null){
+            //     return response()->json(['message'=> 'Please verify your email before logging in.'],403);
+            // }
             $token = $admin->createToken('admin-token')->plainTextToken;
             return response()->json([
                 'message' => 'Login successful',
