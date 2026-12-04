@@ -48,7 +48,11 @@ class Shop extends Model
     public function owner(){
         return $this->belongsTo(Admin::class, 'admin_id');
     }
-
+    public function canAcceptOrders(): bool
+    {
+        return $this->status === 'active'
+            && $this->owner?->canManageBusiness() === true;
+    }
     public function categories(){
         return $this->belongsToMany(Category::class, 'category_shop')->withTimestamps();
     }
