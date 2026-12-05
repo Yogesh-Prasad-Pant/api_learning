@@ -175,10 +175,11 @@ class ShopController extends Controller
                 ])
                 ->orWhere('cancel_status', 'pending')
                 ->orWhere('return_status', 'pending')
-                ->orWhereIn('payment_status', [
-                    'unpaid',
-                    'partially_refunded',
-                ]);
+                ->orWhere('payment_status', 'partially_refunded')
+                ->orWhere(function ($query) {
+                    $query->where('status', 'delivered')
+                        ->where('payment_status', 'unpaid');
+                });
             })
             ->exists();
 
