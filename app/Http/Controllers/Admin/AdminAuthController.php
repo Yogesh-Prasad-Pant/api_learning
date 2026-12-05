@@ -167,11 +167,11 @@ class AdminAuthController extends Controller
             ],400);
         }
         if (Hash::check($request->new_password, $admin->password)) {
-        return response()->json([
-            'status' => 'error',
-            'message' => 'New password must be different from the old password.',
-        ], 422);
-    }
+            return response()->json([
+                'status' => 'error',
+                'message' => 'New password must be different from the old password.',
+            ], 422);
+        }
         $admin->password = $request->new_password;
         $admin->save();
         $admin->tokens()->delete();

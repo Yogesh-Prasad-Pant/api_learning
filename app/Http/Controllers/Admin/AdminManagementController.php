@@ -89,10 +89,7 @@ class AdminManagementController extends Controller
             'kyc_notes' => $request->status === 'rejected' ? $request->reason : null,
         ];
 
-        if($request->status === 'verified'){
-           $updateData['status'] = 'active';
-           $updateData['is_verified'] = true;
-        }else {
+        if($request->status !== 'verified' && $request->status !== $admin->status){
             $updateData['is_verified'] = false;
         }
 
@@ -124,6 +121,9 @@ class AdminManagementController extends Controller
             return response()->json(['message' => 'You can not suspend or deactive your own super admin account'],400);
         }
         $admin->status = $request->status;
+        if (in_array($request->status, ['pending', 'suspended'])) {
+            $admin->is_verified = false;
+        }
         if($request->status === 'active' && $admin->email_verified_at === null){
             $admin->email_verified_at = now();
         }
