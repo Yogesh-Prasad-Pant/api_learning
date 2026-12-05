@@ -237,7 +237,12 @@ class AdminManagementController extends Controller
         ]);
 
         $admin = Admin::findOrFail($id);
-
+        if ($admin->isSuperAdmin()) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Business authorization applies to vendor accounts only.',
+            ], 422);
+        }
         // Authorization can only be granted when account and KYC are approved
         if ($request->boolean('is_verified')) {
             if ($admin->status !== 'active' || $admin->kyc_status !== 'verified') {
