@@ -188,18 +188,9 @@ class DashboardController extends Controller
     /**
      * Toggle shop status (open/closed).
      */
-    public function toggleShopStatus(Request $request, $shop_id): JsonResponse
+    public function toggleShopStatus(Request $request): JsonResponse
     {
-        $admin = $request->user();
-        $shop = $admin->shops()->find($shop_id);
-
-        if (!$shop) {
-            return response()->json([
-                'status'  => 'failed',
-                'is_open' => null,
-                'message' => 'Shop not found or unauthorized.'
-            ], 404);
-        }
+        $shop = $request->input('active_shop');
 
         $shop->is_open = !$shop->is_open;
         $shop->save();
@@ -207,7 +198,9 @@ class DashboardController extends Controller
         return response()->json([
             'status'  => 'success',
             'is_open' => $shop->is_open,
-            'message' => $shop->is_open ? 'Shop is now Open' : 'Shop is now Closed'
+            'message' => $shop->is_open
+                ? 'Shop is now Open'
+                : 'Shop is now Closed'
         ]);
     }
 }
