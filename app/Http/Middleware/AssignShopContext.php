@@ -5,7 +5,7 @@ namespace App\Http\Middleware;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
-use Illuminate\Support\Facades\Auth;
+
 
 class AssignShopContext
 {
@@ -23,8 +23,15 @@ class AssignShopContext
                 'message' => 'Missing shop context. Please select a shop first.'
             ],422);
         }
+        $admin = $request->user('admin');
+        if (!$admin) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Unauthenticated.'
+            ], 401);
+        }
 
-        $shop = Auth::user()->shops()->find($shopId);
+        $shop = $admin->shops()->find($shopId);
             if(!$shop){
                 return response()->json([
                     'status' => 'error',
