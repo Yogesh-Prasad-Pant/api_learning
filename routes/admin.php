@@ -23,7 +23,7 @@ Route::middleware('throttle:3,1')->group(function () {
 });
 
 // Protected Vendor Admin Routes
-Route::middleware('auth:admin','vendor.active_for_writes')->group(function () {
+Route::middleware(['auth:admin', 'vendor.active_for_writes'])->group(function () {
     Route::get('/me',[AdminAuthController::class, 'me']);
     Route::post('/logout', [AdminAuthController::class, 'logout']);
     Route::post('/change-password', [AdminAuthController::class, 'changePassword']);
@@ -40,7 +40,7 @@ Route::middleware('auth:admin','vendor.active_for_writes')->group(function () {
             Route::get('/stats', [AdminDashboardController::class, 'getStats']);
             Route::get('/chart', [AdminDashboardController::class, 'getChartData']);
             Route::get('/recent-orders', [AdminDashboardController::class, 'getRecentOrders']);
-            Route::get('/toggle-status', [AdminDashboardController::class, 'toggleShopStatus']);
+            Route::patch('/toggle-status', [AdminDashboardController::class, 'toggleShopStatus']);
         });
 
         Route::prefix('shop')->group(function () {

@@ -21,10 +21,9 @@ class EnsureVendorCanModify
         $isLogout = $request->route()?->getActionMethod() === 'logout';
 
         // Allow read-only HTTP methods, except the shop status toggle.
-        $isReadOnly = in_array($request->method(), ['GET', 'HEAD', 'OPTIONS'], true)
-            && $request->route()?->getActionMethod() !== 'toggleShopStatus';
+        $isReadOnly = in_array($request->method(), ['GET', 'HEAD', 'OPTIONS'], true);
 
-        if ($admin->status === 'active' || $isLogout || $isReadOnly) {
+        if ($admin->isSuperAdmin() || $admin->status === 'active' || $isLogout || $isReadOnly) {
             return $next($request);
         }
 
