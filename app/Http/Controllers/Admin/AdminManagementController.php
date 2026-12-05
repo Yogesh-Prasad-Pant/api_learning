@@ -229,5 +229,44 @@ class AdminManagementController extends Controller
     }
 
 
+// Super Admin grants or revokes business authorization
+    public function changeBusinessAuthorization(Request $request, $id)
+    {
+        $request->validate([
+            'is_verified' => 'required|boolean',
+        ]);
+
+        $admin = Admin::findOrFail($id);
+
+        // Authorization can only be granted when account and KYC are approved
+        if ($request->boolean('is_verified')) {
+            if ($admin->status !== 'active' || $admin->kyc_status !== 'verified') {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => 'Business authorization requires an active account and verified KYC.',
+                ], 422);
+            }
+        }
+
+        $admin->is_verified = $request->boolean('is_verified');
+        $admin->save();
+
+        return response()->json([
+            'status' => 'success',
+            'message' => $admin->is_verified
+                ? 'Business authorization granted successfully.'
+                : 'Business authorization revoked successfully.',
+            'data' => [
+                'admin_id' => $admin->id,
+                'status' => $admin->status,
+                'kyc_status' => $admin->kyc_status,
+                'is_verified' => $admin->is_verified,
+                'can_manage_business' => $admin->canManageBusiness(),
+            ],
+        ]);
+    }
+
+
+
 
 }

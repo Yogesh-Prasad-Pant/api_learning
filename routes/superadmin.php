@@ -16,6 +16,8 @@ Route::middleware(['auth:admin', 'super_admin'])->group(function () {
     Route::delete('/delete/{id}', [AdminManagementController::class, 'deleteAdmin'])->name('admin.delete');
     Route::delete('/force-delete/{id}', [AdminManagementController::class, 'forceDeleteAdmin']);
     Route::post('/restore/{id}', [AdminManagementController::class, 'restoreAdmin']);
+    Route::patch('/business-authorization/{id}', [AdminManagementController::class,'changeBusinessAuthorization']);
+
 
     Route::patch('/payout-requests/{id}/status', [PayoutRequestController::class, 'updateStatus']);
     Route::get('/payouts', [PayoutRequestController::class, 'index']);
