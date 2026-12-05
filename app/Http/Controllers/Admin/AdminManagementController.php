@@ -89,7 +89,7 @@ class AdminManagementController extends Controller
             'kyc_notes' => $request->status === 'rejected' ? $request->reason : null,
         ];
 
-        if($request->status !== 'verified' && $request->status !== $admin->status){
+        if($request->status !== 'verified'){
             $updateData['is_verified'] = false;
         }
 
