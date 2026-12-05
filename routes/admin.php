@@ -44,7 +44,6 @@ Route::middleware(['auth:admin', 'vendor.active_for_writes'])->group(function ()
 
         Route::prefix('shop')->group(function () {
             Route::patch('/toggle-open', [ShopController::class,'toggleOpenStatus']);
-            Route::get('/all', [ShopController::class, 'index']);
             Route::get('/profile', [ShopController::class, 'show']);
             Route::put('/profile', [ShopController::class, 'update']);
             Route::post('/profile/branding', [ShopController::class, 'updateBranding']);
