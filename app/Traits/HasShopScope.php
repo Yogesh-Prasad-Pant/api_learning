@@ -13,7 +13,7 @@ trait HasShopScope
         $activeShop = $activeShop ?? request()->get('active_shop');
 
         // Superadmin without an active shop selected sees ALL items
-        if ($admin && $admin->is_superadmin && !request()->has('active_shop')) {
+        if ($admin && $admin->isSuperAdmin() && !request()->has('active_shop')) {
             return $query;
         }
 

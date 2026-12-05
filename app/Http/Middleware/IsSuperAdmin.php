@@ -15,7 +15,7 @@ class IsSuperAdmin
      */
     public function handle(Request $request, Closure $next): Response
     {$user = $request->user();
-        if($user && $user->role === 'super_admin'){
+        if($user && $user->isSuperAdmin()){
             return $next($request);
         }
         return response()->json(['status' => 'error',

@@ -10,10 +10,10 @@ use Laravel\Sanctum\HasApiTokens;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Admin extends Authenticatable
-{
+{   public const ROLE_SUPER_ADMIN = 'super_admin';
     use HasApiTokens, HasFactory, Notifiable, CanResetPassword;
     use SoftDeletes;
-
+    
     protected $fillable = [
         'name',
         'email',
@@ -43,9 +43,9 @@ class Admin extends Authenticatable
             return $this->hasMany(Shop::class, 'admin_id');
         }
     public function isSuperAdmin(): bool
-        {
-            return $this->role === 'super_admin';
-        }
+    {
+        return $this->role === self::ROLE_SUPER_ADMIN;
+    }
     public function scopeOnlyActive($query)
       {
         return $query->where('status', 'active');

@@ -15,7 +15,7 @@ class AdminManagementController extends Controller
     public function index(Request $request)
     {
         $query = Admin::query();
-        if(auth('admin')->user()->role === 'super_admin' && $request->has('only_trashed') ){
+        if(auth('admin')->user()->isSuperAdmin() && $request->has('only_trashed') ){
             $query->onlyTrashed();
         }
         $admins = $query
@@ -192,7 +192,7 @@ class AdminManagementController extends Controller
             return response()->json(['message' => 'Admin not found'], 404);
         } 
 
-        if(auth('admin')->user()->role !== 'super_admin') {
+        if(!auth('admin')->user()->isSuperAdmin()) {
             return response()->json(['message' => 'Only Super Admin can Permanently delete accounts'], 403);
         }
         if ($admin->image && Storage::disk('public')->exists($admin->image)) {
@@ -217,7 +217,7 @@ class AdminManagementController extends Controller
             return response()->json(['message' => 'Admin not found'], 404);
         }
 
-        if (auth('admin')->user()->role !== 'super_admin') {
+        if (!auth('admin')->user()->isSuperAdmin()) {
             return response()->json(['message' => 'Unauthorized. Only Super Admin can restore accounts'], 403);
         }
         $admin->restore();

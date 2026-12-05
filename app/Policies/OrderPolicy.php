@@ -13,7 +13,7 @@ class OrderPolicy
      */
     public function before(Admin $admin, string $ability): ?bool
     {
-        if ($admin->is_superadmin) {
+        if ($admin->isSuperAdmin()) {
             return true;
         }
 

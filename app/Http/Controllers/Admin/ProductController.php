@@ -32,7 +32,7 @@ class ProductController extends Controller
         $hasProductId = $request->filled('product_id');
 
         $user = $request->user();
-        $isSuperAdmin = $user && $user->role === 'super_admin';
+        $isSuperAdmin = $user && $user->isSuperAdmin();
         $isActive = $user && $user->status === 'active';
 
         $validatedData = $request->validate([
@@ -417,7 +417,7 @@ class ProductController extends Controller
 
         $user = $request->user();
         $activeShopId = $request->active_shop?->id;
-        $isSuperAdmin = $user && $user->hasRole('super-admin');
+        $isSuperAdmin = $user && $user->isSuperAdmin();
 
         // Ownership Check: User can update IF they are a Super Admin OR if the product belongs to their current shop & creator
         $isCreatorOwner = $activeShopId 
@@ -520,7 +520,7 @@ class ProductController extends Controller
     {
         $user = $request->user();
         $activeShopId = $request->active_shop?->id;
-        $isSuperAdmin = $user && $user->hasRole('super-admin');
+        $isSuperAdmin = $user && $user->isSuperAdmin();
 
         $product = Product::find($product_id);
 
@@ -619,11 +619,11 @@ class ProductController extends Controller
                     if ($globalProduct) {
                         $isCreator = (int) $globalProduct->creator_id === (int) $user?->id;
                         $isCreatorShop = (int) $globalProduct->shop_id === (int) $shopId;
-                        $isSuperAdmin = $user && $user->hasRole('super-admin');
+                        $isSuperAdmin = $user && $user->hasRole('super-admin$user->isSuperAdmin()');
 
                         // Delete global record if created by this shop/user OR if action performed by Super-Admin
                         if ($isSuperAdmin || ($isCreator && $isCreatorShop)) {
-                            $superAdminId = Admin::role('super-amdin')->value('id');
+                            $superAdminId = Admin::where('role', Admin::ROLE_SUPER_ADMIN)->value('id');
                             $globalProduct->shop_id = null;
                             $globalProduct->creator_id = $superAdminId;
                             $globalProduct->save();
@@ -647,7 +647,7 @@ class ProductController extends Controller
     public function deleteGlobalProduct(Request $request, $product_id)
     {
         $admin = $request->user(); 
-        $isSuperAdmin = $admin->hasRole('super-admin');
+        $isSuperAdmin = $admin->isSuperAdmin();
         $activeShopId = $request->active_shop?->id;
 
         $product = Product::withTrashed()->find($product_id);
@@ -689,7 +689,7 @@ class ProductController extends Controller
 
                 if ($usedByOtherShops) {
 
-                    $superAdminId = Admin::role('super-admin')->value('id');
+                    $superAdminId = Admin::where('role', Admin::ROLE_SUPER_ADMIN)->value('id');
 
                     $product->forceFill([
                         'shop_id'    => null,
@@ -778,7 +778,7 @@ class ProductController extends Controller
                         ->exists();
 
                     if ($otherShopsExist) {
-                        $superAdminId = Admin::role('super-admin')->value('id');
+                        $superAdminId = Admin::where('role', Admin::ROLE_SUPER_ADMIN)->value('id');
 
                         $globalProduct->forceFill([
                             'shop_id'    => null,
@@ -815,7 +815,7 @@ class ProductController extends Controller
     public function forceDeleteGlobalProduct(Request $request, $product_id)
     {
         $admin = $request->user();
-        $isSuperAdmin = $admin->hasRole('super-admin');
+        $isSuperAdmin = $admin->isSuperAdmin();
         $activeShopId = $request->active_shop?->id;
 
         $globalProduct = Product::withTrashed()->find($product_id);
@@ -874,7 +874,7 @@ class ProductController extends Controller
                     }
 
                     // Transfer global ownership to Super-Admin
-                    $superAdminId = Admin::role('super-admin')->value('id');
+                    $superAdminId = Admin::where('role', Admin::ROLE_SUPER_ADMIN)->value('id');
 
                     $globalProduct->forceFill([
                         'shop_id'    => null,

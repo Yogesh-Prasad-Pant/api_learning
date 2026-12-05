@@ -188,7 +188,7 @@ class ShopController extends Controller
             ], 422);
         }
 
-        $superadmin = Admin::where('role', 'superadmin')->first();
+        $superadmin = Admin::where('role', Admin::ROLE_SUPER_ADMIN)->first();
         $superadminId = $superadmin ? $superadmin->id : 1;
 
         $filesToDelete = [];
