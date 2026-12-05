@@ -15,17 +15,19 @@ use App\Models\Admin;
 
 class ShopController extends Controller
 {
-    public function index()
+    public function index(Request $request)
     {
-        $shops = Shop::where('admin_id', Auth::id())->get();
+        $admin = $request->user('admin');
+
+        $shops = Shop::where('admin_id', $admin->id)->get();
 
         return response()->json([
             'status' => 'success',
             'count' => $shops->count(),
             'data' => $shops
         ]);
-        
     }
+
     public function store(Request $request)
     {
         $validatedData = $request->validate([
@@ -56,7 +58,8 @@ class ShopController extends Controller
 
         $shop = new  Shop();
         $shop->fill($validatedData);
-        $shop->admin_id = Auth::id();
+        $admin = $request->user('admin');
+        $shop->admin_id = $admin->id;
         $shop->slug = $slug;
         $shop->status = 'pending';
         $shop->commission_rate = 0.00;
