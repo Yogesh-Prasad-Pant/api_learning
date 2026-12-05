@@ -38,7 +38,8 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([ 
             'is_active' => \App\Http\Middleware\IsActiveAdmin::class,
             'super_admin' => \App\Http\Middleware\IsSuperAdmin::class,
-            'assign_shop' => \App\Http\Middleware\AssignShopContext::class,]);
+            'assign_shop' => \App\Http\Middleware\AssignShopContext::class,
+            'vendor.active_for_writes' => \App\Http\Middleware\EnsureVendorCanModify::class,]);
         $middleware->redirectTo(
         guests: fn (Request $request) => null
         );
