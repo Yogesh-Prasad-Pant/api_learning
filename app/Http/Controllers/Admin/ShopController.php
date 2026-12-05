@@ -27,7 +27,6 @@ class ShopController extends Controller
             'data' => $shops
         ]);
     }
-
     public function store(Request $request)
     {
         $validatedData = $request->validate([
@@ -96,7 +95,6 @@ class ShopController extends Controller
             'map_location'     => 'nullable|string',
             'latitude'         => 'nullable|numeric|between:-90,90',
             'longitude'        => 'nullable|numeric|between:-180,180',
-            'is_open'          => 'boolean',
             'opening_hours'    => 'nullable|array',
             'social_links'     => 'nullable|array',
             'meta_title'       => 'nullable|string|max:255',
@@ -242,4 +240,19 @@ class ShopController extends Controller
         ], 200);
     }
     //
+    public function toggleOpenStatus(Request $request): JsonResponse
+    {
+        $shop = $request->active_shop;
+
+        $shop->is_open = !$shop->is_open;
+        $shop->save();
+
+        return response()->json([
+            'status'  => 'success',
+            'is_open' => $shop->is_open,
+            'message' => $shop->is_open
+                ? 'Shop is now Open'
+                : 'Shop is now Closed'
+        ]);
+    }
 }

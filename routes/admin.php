@@ -40,10 +40,10 @@ Route::middleware(['auth:admin', 'vendor.active_for_writes'])->group(function ()
             Route::get('/stats', [AdminDashboardController::class, 'getStats']);
             Route::get('/chart', [AdminDashboardController::class, 'getChartData']);
             Route::get('/recent-orders', [AdminDashboardController::class, 'getRecentOrders']);
-            Route::patch('/toggle-status', [AdminDashboardController::class, 'toggleShopStatus']);
         });
 
         Route::prefix('shop')->group(function () {
+            Route::patch('/toggle-open', [ShopController::class,'toggleOpenStatus']);
             Route::get('/all', [ShopController::class, 'index']);
             Route::get('/profile', [ShopController::class, 'show']);
             Route::put('/profile', [ShopController::class, 'update']);

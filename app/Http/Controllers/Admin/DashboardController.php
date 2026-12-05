@@ -185,22 +185,6 @@ class DashboardController extends Controller
         ]);
     }
 
-    /**
-     * Toggle shop status (open/closed).
-     */
-    public function toggleShopStatus(Request $request): JsonResponse
-    {
-        $shop = $request->input('active_shop');
-
-        $shop->is_open = !$shop->is_open;
-        $shop->save();
-
-        return response()->json([
-            'status'  => 'success',
-            'is_open' => $shop->is_open,
-            'message' => $shop->is_open
-                ? 'Shop is now Open'
-                : 'Shop is now Closed'
-        ]);
-    }
+    
+    
 }
