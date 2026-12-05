@@ -145,11 +145,11 @@ class AdminManagementController extends Controller
             return response()->json(['message' => 'Account not found'], 404);
         }
         
-        if($currentUser->role === 'super_admin' && (int)$currentUser->id === (int)$targetId){
+        if($currentUser->isSuperAdmin() && (int)$currentUser->id === (int)$targetId){
             return response()->json(['message' => 'Super admins can not delete themselves'], 403);  
         }
 
-        if($currentUser->role !== 'super_admin' && (int)$currentUser->id !== (int)$targetId){
+        if(!$currentUser->isSuperAdmin() && (int)$currentUser->id !== (int)$targetId){
             return response()->json(['message' => 'Unauthorized. You can not delete other account'], 403);
         }
 

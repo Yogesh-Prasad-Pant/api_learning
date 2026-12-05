@@ -619,8 +619,7 @@ class ProductController extends Controller
                     if ($globalProduct) {
                         $isCreator = (int) $globalProduct->creator_id === (int) $user?->id;
                         $isCreatorShop = (int) $globalProduct->shop_id === (int) $shopId;
-                        $isSuperAdmin = $user && $user->hasRole('super-admin$user->isSuperAdmin()');
-
+                        $isSuperAdmin = $user && $user->isSuperAdmin();
                         // Delete global record if created by this shop/user OR if action performed by Super-Admin
                         if ($isSuperAdmin || ($isCreator && $isCreatorShop)) {
                             $superAdminId = Admin::where('role', Admin::ROLE_SUPER_ADMIN)->value('id');
