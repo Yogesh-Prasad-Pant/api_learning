@@ -48,7 +48,7 @@ Route::middleware(['auth:admin', 'vendor.active_for_writes'])->group(function ()
             Route::put('/profile', [ShopController::class, 'update']);
             Route::post('/profile/branding', [ShopController::class, 'updateBranding']);
             Route::delete('/profile', [ShopController::class, 'destroy']);
-            Route::delete('/profile/force', [ShopController::class, 'forceDelete']);
+            // Route::delete('/profile/force', [ShopController::class, 'forceDelete']);
 
             Route::get('/payout-requests', [PayoutRequestController::class, 'index']);
             Route::post('/payout-requests', [PayoutRequestController::class, 'store']);
