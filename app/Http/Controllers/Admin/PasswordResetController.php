@@ -60,6 +60,7 @@ class PasswordResetController extends Controller
         if($admin){
             $admin->password = $request->password;
             $admin->save();
+            $admin->tokens()->delete();
      
         DB::table('password_reset_tokens')->where('email', $request->email)->delete();
         return response()->json(['message'=>'Password reset sucessfully!']);
