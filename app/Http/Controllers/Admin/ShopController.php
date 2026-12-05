@@ -165,79 +165,109 @@ class ShopController extends Controller
     {
         $shop = $request->active_shop;
 
-        $shop->delete();
-
-        return response()->json([
-            'status'  => 'success',
-            'message' => 'Shop soft-deleted successfully.'
-        ], 200);
-    }
-
-    public function forceDelete(Request $request)
-    {
-        $shop = $request->active_shop;
-
-        $hasActiveOrders = Order::where('shop_id', $shop->id)
-            ->whereIn('status', ['pending', 'processing', 'shipped'])
+        // Check whether the shop still has unresolved orders.
+        $hasOutstandingOrders = Order::where('shop_id', $shop->id)
+            ->where(function ($query) {
+                $query->whereIn('status', [
+                    'pending',
+                    'processing',
+                    'shipped',
+                ])
+                ->orWhere('cancel_status', 'pending')
+                ->orWhere('return_status', 'pending')
+                ->orWhereIn('payment_status', [
+                    'unpaid',
+                    'partially_refunded',
+                ]);
+            })
             ->exists();
 
-        if ($hasActiveOrders) {
+        // Check whether the shop has an unfinished payout.
+        $hasOutstandingPayouts = \App\Models\PayoutRequest::where('shop_id', $shop->id)
+            ->whereIn('status', ['pending', 'approved'])
+            ->exists();
+
+        if ($hasOutstandingOrders || $hasOutstandingPayouts) {
             return response()->json([
-                'status'  => 'error',
-                'message' => 'Cannot delete shop. Active orders (pending, processing, or shipped) are still in progress.'
+                'status' => 'error',
+                'message' => 'Cannot delete this shop while orders or financial transactions are still unresolved.',
             ], 422);
         }
 
-        $superadmin = Admin::where('role', Admin::ROLE_SUPER_ADMIN)->first();
-        $superadminId = $superadmin ? $superadmin->id : 1;
-
-        $filesToDelete = [];
-
-        DB::transaction(function () use ($shop, $superadminId, &$filesToDelete) {
-
-            $products = $shop->products()->withTrashed()->get();
-
-            foreach ($products as $product) {
-                if ($product->pivot->local_image) {
-                    $filesToDelete[] = $product->pivot->local_image;
-                }
-
-                $otherShopsCount = $product->shops()->where('shop_id', '!=', $shop->id)->count();
-
-                if ($otherShopsCount === 0) {
-                    if ($product->catalog_image) {
-                        $filesToDelete[] = $product->catalog_image;
-                    }
-                    $product->forceDelete();
-                } else {
-                    if ($product->creator_id === $shop->admin_id || $product->shop_id === $shop->id) {
-                        $product->creator_id = $superadminId;
-                        $product->shop_id    = null;
-                        $product->save();
-                    }
-                }
-            }
-
-            if ($shop->logo) {
-                $filesToDelete[] = $shop->logo;
-            }
-            if ($shop->cover_image) {
-                $filesToDelete[] = $shop->cover_image;
-            }
-
-            $shop->forceDelete();
-        });
-        foreach (array_unique($filesToDelete) as $filePath) {
-            if (Storage::disk('public')->exists($filePath)) {
-                Storage::disk('public')->delete($filePath);
-            }
-        }
+        // No outstanding obligations: soft-delete the shop.
+        $shop->delete();
 
         return response()->json([
-            'status'  => 'success',
-            'message' => 'Shop and all associated assets permanently deleted.'
-        ], 200);
+            'status' => 'success',
+            'message' => 'Shop soft-deleted successfully.',
+        ]);
     }
+
+    // public function forceDelete(Request $request)
+    // {
+    //     $shop = $request->active_shop;
+
+    //     $hasActiveOrders = Order::where('shop_id', $shop->id)
+    //         ->whereIn('status', ['pending', 'processing', 'shipped'])
+    //         ->exists();
+
+    //     if ($hasActiveOrders) {
+    //         return response()->json([
+    //             'status'  => 'error',
+    //             'message' => 'Cannot delete shop. Active orders (pending, processing, or shipped) are still in progress.'
+    //         ], 422);
+    //     }
+
+    //     $superadmin = Admin::where('role', Admin::ROLE_SUPER_ADMIN)->first();
+    //     $superadminId = $superadmin ? $superadmin->id : 1;
+
+    //     $filesToDelete = [];
+
+    //     DB::transaction(function () use ($shop, $superadminId, &$filesToDelete) {
+
+    //         $products = $shop->products()->withTrashed()->get();
+
+    //         foreach ($products as $product) {
+    //             if ($product->pivot->local_image) {
+    //                 $filesToDelete[] = $product->pivot->local_image;
+    //             }
+
+    //             $otherShopsCount = $product->shops()->where('shop_id', '!=', $shop->id)->count();
+
+    //             if ($otherShopsCount === 0) {
+    //                 if ($product->catalog_image) {
+    //                     $filesToDelete[] = $product->catalog_image;
+    //                 }
+    //                 $product->forceDelete();
+    //             } else {
+    //                 if ($product->creator_id === $shop->admin_id || $product->shop_id === $shop->id) {
+    //                     $product->creator_id = $superadminId;
+    //                     $product->shop_id    = null;
+    //                     $product->save();
+    //                 }
+    //             }
+    //         }
+
+    //         if ($shop->logo) {
+    //             $filesToDelete[] = $shop->logo;
+    //         }
+    //         if ($shop->cover_image) {
+    //             $filesToDelete[] = $shop->cover_image;
+    //         }
+
+    //         $shop->forceDelete();
+    //     });
+    //     foreach (array_unique($filesToDelete) as $filePath) {
+    //         if (Storage::disk('public')->exists($filePath)) {
+    //             Storage::disk('public')->delete($filePath);
+    //         }
+    //     }
+
+    //     return response()->json([
+    //         'status'  => 'success',
+    //         'message' => 'Shop and all associated assets permanently deleted.'
+    //     ], 200);
+    // }
     //
     public function toggleOpenStatus(Request $request): JsonResponse
     {
