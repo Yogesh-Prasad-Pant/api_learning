@@ -25,11 +25,21 @@ class ProductController extends Controller
         $shop = $request->active_shop;
         $shopId = $shop ? $shop->id : null;
         $hasProductId = $request->filled('product_id');
-
+        $existingShopProduct = ($shopId && $hasProductId)
+            ? ShopProduct::withTrashed()
+                ->where('shop_id', $shopId)
+                ->where('product_id', $request->input('product_id'))
+                ->first()
+            : null;
         $user = $request->user();
         $isSuperAdmin = $user && $user->isSuperAdmin();
         $isActive = $user && $user->status === 'active';
+        $shopSkuRule = Rule::unique('shop_products', 'shop_sku')
+            ->where(fn ($query) => $query->where('shop_id', $shopId));
 
+        if ($existingShopProduct) {
+            $shopSkuRule->ignore($existingShopProduct->id);
+        }
         $validatedData = $request->validate([
             'product_id'    => 'nullable|exists:products,id',
             // Base catalog specifications (Required if creating a new global product)
@@ -54,15 +64,7 @@ class ProductController extends Controller
             'sale_end'      => 'nullable|date|required_with:sale_start|after:sale_start',
             'local_image'   => 'nullable|image|mimes:jpeg,png,jpg,webp|max:2048',
             'global_sku' => $isSuperAdmin ? ['nullable', 'string', 'max:100', Rule::unique('products', 'sku')] : ['prohibited'],
-            'shop_sku' => $shopId
-                ? [
-                    'nullable',
-                    'string',
-                    'max:100',
-                    Rule::unique('shop_products', 'shop_sku')
-                        ->where(fn ($query) => $query->where('shop_id', $shopId)),
-                ]
-                : ['prohibited'],
+            'shop_sku' => $shopId ? ['nullable', 'string', 'max:100', $shopSkuRule] : ['prohibited'],
         ]);
 
         $uploadedCatalogImage = null;
