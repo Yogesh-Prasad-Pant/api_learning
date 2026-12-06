@@ -93,11 +93,12 @@ class OrderService
                         'shop_product' => $shopProduct,
                         'quantity'     => $item->quantity,
                     ];
-
                     $itemsToCreate[] = [
-                        'product_id'       => $shopProduct->id,
+                        'product_id'       => $shopProduct->product_id,
+                        'shop_product_id'  => $shopProduct->id,
                         'product_name'     => $shopProduct->product->name ?? 'Product',
-                        'product_sku'      => $shopProduct->product->slug ?? ('SKU-' . $shopProduct->id),
+                        'shop_sku'         => $shopProduct->shop_sku,
+                        'global_sku'       => $shopProduct->product->sku,
                         'quantity'         => $item->quantity,
                         'unit_price'       => $unitPrice,
                         'total_item_price' => $itemTotal,
@@ -137,7 +138,22 @@ class OrderService
                 ]);
 
                 // Create OrderItems in batch via relation (preserves Eloquent $casts)
-                $order->orderItems()->createMany($itemsToCreate);
+                foreach ($itemsToCreate as $itemData) {
+                    $orderItem = $order->orderItems()->make([
+                        'product_id'       => $itemData['product_id'],
+                        'shop_product_id'  => $itemData['shop_product_id'],
+                        'product_name'     => $itemData['product_name'],
+                        'quantity'         => $itemData['quantity'],
+                        'unit_price'       => $itemData['unit_price'],
+                        'total_item_price' => $itemData['total_item_price'],
+                        'attributes'       => $itemData['attributes'],
+                    ]);
+                    // Assign SKU snapshots explicitly.
+                    $orderItem->shop_sku = $itemData['shop_sku'];
+                    $orderItem->global_sku = $itemData['global_sku'];
+
+                    $orderItem->save();
+                }
 
                 // Update inventory stock for each product
                 foreach ($orderItemsData as $itemData) {

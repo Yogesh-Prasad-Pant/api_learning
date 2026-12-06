@@ -11,13 +11,14 @@ class OrderItem extends Model
     protected $fillable = [
         'order_id',
         'product_id',
-        'product_name',      // Snapshot field
-        'product_sku',       // Snapshot field
+        'shop_product_id',
+        'product_name',
         'quantity',
         'unit_price',
         'total_item_price',
         'attributes',
     ];
+
 
     protected $casts = [
         'unit_price'       => 'decimal:2',
