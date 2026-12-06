@@ -113,23 +113,30 @@ class ProductController extends Controller
 
                 $productId = $validatedData['product_id'];
 
-                $alreadyExists = ShopProduct::where('shop_id', $shopId)
-                    ->where('product_id', $productId)
-                    ->exists();
-
-                if ($alreadyExists) {
+                if ($existingShopProduct && !$existingShopProduct->trashed()) {
                     throw ValidationException::withMessages([
                         'product_id' => ['This catalog item is already listed in your shop inventory.']
                     ]);
                 }
 
                 if ($request->hasFile('local_image')) {
-                    $uploadedLocalImage = $request->file('local_image')->store('shops/shop_products', 'public');
+                    $uploadedLocalImage = $request->file('local_image')
+                        ->store('shops/shop_products', 'public');
                 }
-                $shopProduct = new ShopProduct();
+
+                $shopProduct = $existingShopProduct ?? new ShopProduct();
+
+                if ($shopProduct->trashed()) {
+                    $shopProduct->restore();
+                }
+
                 $shopProduct->shop_id      = $shopId;
                 $shopProduct->product_id   = $productId;
-                $shopProduct->shop_sku     = $validatedData['shop_sku'] ?? null;
+
+                if (array_key_exists('shop_sku', $validatedData)) {
+                    $shopProduct->shop_sku = $validatedData['shop_sku'];
+                }
+
                 $shopProduct->price        = $validatedData['price'] ?? 0;
                 $shopProduct->sale_price   = $validatedData['sale_price'] ?? null;
                 $shopProduct->stock        = $validatedData['stock'] ?? 0;
@@ -138,7 +145,8 @@ class ProductController extends Controller
                 $shopProduct->is_available = $validatedData['is_available'] ?? true;
                 $shopProduct->sale_start   = $validatedData['sale_start'] ?? null;
                 $shopProduct->sale_end     = $validatedData['sale_end'] ?? null;
-                $shopProduct->local_image  = $uploadedLocalImage;
+                $shopProduct->local_image  = $uploadedLocalImage ?? $shopProduct->local_image;
+
                 $shopProduct->save();
 
                 return response()->json([
