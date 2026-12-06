@@ -21,14 +21,13 @@ class Product extends Model
         'has_variants',
         'catalog_image',
         'attributes',
-        'unit'
+        'unit',
     ];
     protected $casts = [
         'is_verified' => 'boolean',
         'has_variants' => 'boolean',
         'attributes' => 'array',
     ];
-
     protected static function boot(){
         parent::boot();
         static::creating(function ($product){
@@ -43,22 +42,20 @@ class Product extends Model
     }
     public function images(){
         return $this->hasMany(ProductImage::class)->orderBy('sort_order', 'asc');
-
     }
-    public function brand()
-    {
+    public function brand(){
         return $this->belongsTo(Brand::class, 'brand_id');
     }
     public function shops(){
         return $this->belongsToMany(Shop::class, 'shop_products')
         ->using(ShopProduct::class)
-        ->withPivot(['price', 'sale_price', 'stock', 'local_image', 'last_stock_update', 'is_available','sale_start','sale_end'])
+        ->withPivot(['shop_sku', 'price', 'sale_price', 'stock', 'local_image', 'last_stock_update', 'is_available','sale_start','sale_end'])
         ->withTimestamps();
     }
-    public function creator() {
+    public function creator(){
         return $this->belongsTo(Admin::class, 'creator_id');
     }
-    public function originShop() {
+    public function originShop(){
         return $this->belongsTo(Shop::class, 'shop_id');
     }
     

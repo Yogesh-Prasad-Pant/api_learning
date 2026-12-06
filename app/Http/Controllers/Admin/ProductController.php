@@ -10,9 +10,11 @@ use App\Models\ShopProduct;
 use App\Models\OrderItem;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Illuminate\Support\Carbon;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Validation\Rule;
 use Exception;
 
 class ProductController extends Controller
@@ -37,7 +39,6 @@ class ProductController extends Controller
 
         $validatedData = $request->validate([
             'product_id'    => 'nullable|exists:products,id',
-            
             // Base catalog specifications (Required if creating a new global product)
             'name'          => 'required_without:product_id|nullable|string|max:255',
             'category_id'   => 'nullable|exists:categories,id',
@@ -59,6 +60,16 @@ class ProductController extends Controller
             'sale_start'    => 'nullable|date',
             'sale_end'      => 'nullable|date|required_with:sale_start|after:sale_start',
             'local_image'   => 'nullable|image|mimes:jpeg,png,jpg,webp|max:2048',
+            'global_sku' => $isSuperAdmin ? ['nullable', 'string', 'max:100', Rule::unique('products', 'sku')] : ['prohibited'],
+            'shop_sku' => $shopId
+                ? [
+                    'nullable',
+                    'string',
+                    'max:100',
+                    Rule::unique('shop_products', 'shop_sku')
+                        ->where(fn ($query) => $query->where('shop_id', $shopId)),
+                ]
+                : ['prohibited'],
         ]);
 
         $uploadedCatalogImage = null;
@@ -74,6 +85,7 @@ class ProductController extends Controller
                 
                 $product = new Product();
                 $product->shop_id       = null;
+                $product->sku           = $validatedData['global_sku'] ?? null;
                 $product->category_id   = $validatedData['category_id'] ?? null;
                 $product->brand_id      = $validatedData['brand_id'] ?? null;
                 $product->name          = $validatedData['name'];
@@ -122,6 +134,7 @@ class ProductController extends Controller
                 $shopProduct = new ShopProduct();
                 $shopProduct->shop_id      = $shopId;
                 $shopProduct->product_id   = $productId;
+                $shopProduct->shop_sku     = $validatedData['shop_sku'] ?? null;
                 $shopProduct->price        = $validatedData['price'] ?? 0;
                 $shopProduct->sale_price   = $validatedData['sale_price'] ?? null;
                 $shopProduct->stock        = $validatedData['stock'] ?? 0;
@@ -169,6 +182,7 @@ class ProductController extends Controller
                     
                     $product = new Product();
                     $product->shop_id       = $shopId;
+                    $product->sku           = $validatedData['global_sku'] ?? null;
                     $product->category_id   = $validatedData['category_id'] ?? null;
                     $product->brand_id      = $validatedData['brand_id'] ?? null;
                     $product->name          = $validatedData['name'];
@@ -183,6 +197,7 @@ class ProductController extends Controller
                     $shopProduct = new ShopProduct();
                     $shopProduct->shop_id      = $shopId;
                     $shopProduct->product_id   = $product->id;
+                    $shopProduct->shop_sku     = $validatedData['shop_sku'] ?? null;
                     $shopProduct->price        = $validatedData['price'] ?? 0;
                     $shopProduct->sale_price   = $validatedData['sale_price'] ?? null;
                     $shopProduct->stock        = $validatedData['stock'] ?? 0;
@@ -381,6 +396,15 @@ class ProductController extends Controller
                 'is_available' => 'boolean',
                 'sale_start'   => 'nullable|date',
                 'sale_end'     => 'nullable|date|required_with:sale_start|after:sale_start',
+                'shop_sku' => [
+                'sometimes',
+                'nullable',
+                'string',
+                'max:100',
+                Rule::unique('shop_products', 'shop_sku')
+                    ->where(fn ($query) => $query->where('shop_id', $shopId))
+                    ->ignore($shopProduct->id),
+            ],
             ]);
 
             $updatedProduct = DB::transaction(function () use ($validatedData, $shopProduct) {
@@ -389,9 +413,12 @@ class ProductController extends Controller
                     $shopProduct->last_stock_update = now();
                 }
 
+                if (array_key_exists('shop_sku', $validatedData)) {
+                    $shopProduct->shop_sku = $validatedData['shop_sku'];
+                    unset($validatedData['shop_sku']);
+                }
                 $shopProduct->fill($validatedData);
                 $shopProduct->save();
-
                 return $shopProduct->load(['product.category', 'product.brand']);
             });
 
@@ -436,7 +463,15 @@ class ProductController extends Controller
                 'category_id'   => 'nullable|exists:categories,id',
                 'brand_id'      => 'nullable|exists:brands,id',
                 'name'          => 'sometimes|required|string|max:255',
-                'sku'           => 'nullable|string|max:100|unique:products,sku,' . $product->id,
+                'global_sku' => $isSuperAdmin
+                    ? [
+                        'sometimes',
+                        'nullable',
+                        'string',
+                        'max:100',
+                        Rule::unique('products', 'sku')->ignore($product->id),
+                    ]
+                    : ['prohibited'],
                 'unit'          => 'nullable|string|max:50',
                 'description'   => 'nullable|string',
                 'video_url'     => 'nullable|url|max:255',
@@ -451,7 +486,22 @@ class ProductController extends Controller
                 $validatedData['slug'] = Str::slug($validatedData['name']) . '-' . $product->id;
             }
 
-            $product->update($validatedData);
+            // Only Super Admin can update the global SKU.
+            if ($isSuperAdmin && array_key_exists('global_sku', $validatedData)) {
+                $product->sku = $validatedData['global_sku'];
+            }
+
+            unset($validatedData['global_sku']);
+
+            // Only Super Admin can update product verification status.
+            if ($isSuperAdmin && array_key_exists('is_verified', $validatedData)) {
+                $product->is_verified = $validatedData['is_verified'];
+            }
+
+            unset($validatedData['is_verified']);
+
+            $product->fill($validatedData);
+            $product->save();
 
             return response()->json([
                 'status'  => 'success',
