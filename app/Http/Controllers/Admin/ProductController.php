@@ -20,13 +20,6 @@ use Exception;
 class ProductController extends Controller
 {
     //
-  
-    private function hasBeenOrdered($shopId, $product_id)
-    {
-        return OrderItem::where('shop_id', $shopId)
-            ->where('product_id', $product_id)
-            ->exists();
-    }
     public function store(Request $request)
     {
         $shop = $request->active_shop;
@@ -793,7 +786,7 @@ class ProductController extends Controller
         if (!$shopProduct) {
             return response()->json(['status' => 'error', 'message' => 'Shop inventory record not found.'], 404);
         }
-        $hasLocalOrders = OrderItem::where('product_id', $product_id)
+        $hasLocalOrders = OrderItem::where('shop_product_id', $shopProduct->id)
             ->whereHas('order', function ($query) use ($shopId) {
                 $query->where('shop_id', $shopId);
             })
@@ -835,7 +828,7 @@ class ProductController extends Controller
                         ])->save();
                     } else {
                         
-                        if (!$globalProduct->orderItems()->exists()) {
+                       if (!OrderItem::where('product_id', $product_id)->exists()) {
                             $catalogImagePath = $globalProduct->catalog_image;
 
                             $globalProduct->forceDelete();
