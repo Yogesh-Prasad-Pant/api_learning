@@ -226,7 +226,6 @@ class OrderService
         if ($cancelledOrder->shop && $cancelledOrder->shop->owner) {
             $cancelledOrder->shop->owner->notify(new OrderStatusUpdatedNotification($cancelledOrder));
         }
-
         return $cancelledOrder;
     }
 }
