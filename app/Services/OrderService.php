@@ -196,7 +196,6 @@ class OrderService
     {
         $cancelledOrder = DB::transaction(function () use ($order, $reason) {
             $order->loadMissing('orderItems');
-
             $order->update([
                 'status'              => 'cancelled',
                 'cancel_status'       => 'approved',
@@ -204,28 +203,26 @@ class OrderService
                 'cancel_requested_at' => now(),
                 'cancelled_at'        => now(),
             ]);
+            $shopProductIds = $order->orderItems
+                ->pluck('shop_product_id')
+                ->filter();
 
-            $productIds = $order->orderItems->pluck('product_id')->filter();
-
-            // Lock all shop products for this order in a single batch query
             $shopProducts = ShopProduct::where('shop_id', $order->shop_id)
-                ->whereIn('id', $productIds)
+                ->whereIn('id', $shopProductIds)
                 ->lockForUpdate()
                 ->get()
                 ->keyBy('id');
 
             foreach ($order->orderItems as $item) {
-                if ($item->product_id && $shopProduct = $shopProducts->get($item->product_id)) {
+                if ($item->shop_product_id && $shopProduct = $shopProducts->get($item->shop_product_id)) {
                     $shopProduct->update([
                         'stock'        => $shopProduct->stock + $item->quantity,
                         'is_available' => true,
                     ]);
                 }
             }
-
             return $order->fresh(['orderItems', 'shop.owner']);
         });
-
         if ($cancelledOrder->shop && $cancelledOrder->shop->owner) {
             $cancelledOrder->shop->owner->notify(new OrderStatusUpdatedNotification($cancelledOrder));
         }
