@@ -6,6 +6,7 @@ use App\Http\Controllers\Admin\AdminManagementController;
 use App\Http\Controllers\Admin\PayoutRequestController;
 use App\Http\Controllers\Admin\CategoryRequestController;
 use App\Http\Controllers\Admin\CategoryController;
+use App\Http\Controllers\Admin\ProductController;
 
 Route::middleware(['auth:admin', 'super_admin'])->group(function () {
     Route::get('/super/dashboard', [AdminDashboardController::class, 'superIndex']);
@@ -34,6 +35,12 @@ Route::middleware(['auth:admin', 'super_admin'])->group(function () {
         Route::get('/{category}', [CategoryController::class, 'show']);
         Route::match(['put', 'post'], '/{category}', [CategoryController::class, 'update']);
         Route::delete('/{category}', [CategoryController::class, 'destroy']);
+    });
+    Route::prefix('products')->group(function () {
+        Route::post('/store', [ProductController::class, 'store']);
+        Route::put('/global/{product_id}', [ProductController::class, 'updateGlobalProduct']);
+        Route::post('/global/image/{product_id}', [ProductController::class, 'updateCatalogImage']);
+        Route::delete('/global/{product_id}', [ProductController::class, 'deleteGlobalProduct']);
     });
    
 });
