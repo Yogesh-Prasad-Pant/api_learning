@@ -41,7 +41,10 @@ class ProductController extends Controller
             $shopSkuRule->ignore($existingShopProduct->id);
         }
         $validatedData = $request->validate([
-            'product_id'    => 'nullable|exists:products,id',
+            'product_id' => [
+                'nullable',
+                Rule::exists('products', 'id')->whereNull('deleted_at'),
+            ],
             // Base catalog specifications (Required if creating a new global product)
             'name'          => 'required_without:product_id|nullable|string|max:255',
             'category_id'   => 'nullable|exists:categories,id',
