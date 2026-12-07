@@ -259,6 +259,30 @@ class ProductController extends Controller
     
     public function index(Request $request)
     {
+        $validated = $request->validate([
+            'q' => 'sometimes|nullable|string|max:255',
+            'price' => 'sometimes|numeric|min:0',
+            'min_price' => 'sometimes|numeric|min:0',
+            'max_price' => 'sometimes|numeric|min:0',
+            'status' => [
+                'sometimes',
+                'string',
+                Rule::in(['out_of_stock', 'low_stock', 'inactive', 'active']),
+            ],
+            'category_id' => 'sometimes|integer|exists:categories,id',
+            'brand_id' => 'sometimes|integer|exists:brands,id',
+            'sort_by' => [
+                'sometimes',
+                'string',
+                Rule::in(['price', 'stock', 'created_at', 'updated_at']),
+            ],
+            'sort_order' => [
+                'sometimes',
+                'string',
+                Rule::in(['asc', 'desc']),
+            ],
+            'per_page' => 'sometimes|integer|min:1|max:100',
+        ]);
         $shopId = $request->active_shop?->id;
         if (!$shopId) {
             return response()->json(['status' => 'error', 'message' => 'Shop scope missing.'], 400);
@@ -336,13 +360,7 @@ class ProductController extends Controller
         } else {
             $query->latest();
         }
-
-        $validated = $request->validate([
-            'per_page' => 'sometimes|integer|min:1|max:100',
-        ]);
-
         $perPage = $validated['per_page'] ?? 20;
-
         return response()->json([
             'status' => 'success',
             'data'   => $query->paginate($perPage)
