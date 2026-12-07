@@ -25,8 +25,25 @@ class ProductSeeder extends Seeder
         $apple   = Brand::where('slug', 'apple')->first()?->id;
         $nike    = Brand::where('slug', 'nike')->first()?->id;
 
+        $upsertProduct = function (string $slug, array $data) {
+            $sku = $data['sku'] ?? null;
+            $isVerified = $data['is_verified'] ?? false;
+
+            unset($data['sku'], $data['is_verified']);
+
+            $product = Product::updateOrCreate(
+                ['slug' => $slug],
+                $data
+            );
+
+            $product->sku = $sku;
+            $product->is_verified = $isVerified;
+            $product->save();
+
+            return $product;
+        };
         // 1. Gaming Monitor
-        Product::updateOrCreate(
+        Product::upsertProduct(
             ['slug' => 'samsung-odyssey-g9-49'],
             [
                 'category_id'   => $gamingLaptops,
@@ -48,7 +65,7 @@ class ProductSeeder extends Seeder
         );
 
         // 2. High-End Laptop
-        Product::updateOrCreate(
+        Product::upsertProduct(
             ['slug' => 'macbook-pro-m3'],
             [
                 'category_id'   => $computers,
@@ -69,7 +86,7 @@ class ProductSeeder extends Seeder
         );
 
         // 3. Footwear
-        Product::updateOrCreate(
+        Product::upsertProduct(
             ['slug' => 'nike-air-jordan-1-low'],
             [
                 'category_id'   => $mensShoes,
@@ -89,7 +106,7 @@ class ProductSeeder extends Seeder
         );
 
         // 4. Apparel (No Brand - Unverified Test Case)
-        Product::updateOrCreate(
+        Product::upsertProduct(
             ['slug' => 'generic-cotton-tshirt'],
             [
                 'category_id'   => $fashion,
@@ -109,7 +126,7 @@ class ProductSeeder extends Seeder
         );
 
         // 5. Digital Service
-        Product::updateOrCreate(
+        Product::upsertProduct(
             ['slug' => 'web-dev-consultation'],
             [
                 'category_id'   => $services,
@@ -130,7 +147,7 @@ class ProductSeeder extends Seeder
 
         // 6-10. Accessories batch
         for ($i = 6; $i <= 10; $i++) {
-            Product::updateOrCreate(
+            Product::upsertProduct(
                 ['slug' => "apple-accessory-$i"],
                 [
                     'category_id'   => $electronics,
