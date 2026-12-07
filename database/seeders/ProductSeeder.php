@@ -43,7 +43,7 @@ class ProductSeeder extends Seeder
             return $product;
         };
         // 1. Gaming Monitor
-        upsertProduct(
+        $upsertProduct(
              'samsung-odyssey-g9-49',
             [
                 'category_id'   => $gamingLaptops,
@@ -65,7 +65,7 @@ class ProductSeeder extends Seeder
         );
 
         // 2. High-End Laptop
-        upsertProduct(
+        $upsertProduct(
              'macbook-pro-m3',
             [
                 'category_id'   => $computers,
@@ -86,7 +86,7 @@ class ProductSeeder extends Seeder
         );
 
         // 3. Footwear
-        upsertProduct(
+        $upsertProduct(
              'nike-air-jordan-1-low',
             [
                 'category_id'   => $mensShoes,
@@ -106,7 +106,7 @@ class ProductSeeder extends Seeder
         );
 
         // 4. Apparel (No Brand - Unverified Test Case)
-        upsertProduct(
+        $upsertProduct(
              'generic-cotton-tshirt',
             [
                 'category_id'   => $fashion,
@@ -126,7 +126,7 @@ class ProductSeeder extends Seeder
         );
 
         // 5. Digital Service
-        upsertProduct(
+        $upsertProduct(
              'web-dev-consultation',
             [
                 'category_id'   => $services,
@@ -147,7 +147,7 @@ class ProductSeeder extends Seeder
 
         // 6-10. Accessories batch
         for ($i = 6; $i <= 10; $i++) {
-            upsertProduct(
+            $upsertProduct(
                  "apple-accessory-$i",
                 [
                     'category_id'   => $electronics,
