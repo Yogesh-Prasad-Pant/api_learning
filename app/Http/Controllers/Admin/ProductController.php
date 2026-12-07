@@ -416,8 +416,39 @@ class ProductController extends Controller
                     }
                 ],
                 'is_available' => 'boolean',
-                'sale_start'   => 'nullable|date',
-                'sale_end'     => 'nullable|date|required_with:sale_start|after:sale_start',
+                'sale_start' => [
+                    'sometimes',
+                    'nullable',
+                    'date',
+                    function ($attribute, $value, $fail) use ($request, $shopProduct) {
+                        $saleEnd = $request->exists('sale_end')
+                            ? $request->input('sale_end')
+                            : $shopProduct->sale_end;
+
+                        if (is_null($value) !== is_null($saleEnd)) {
+                            $fail('Both sale start and end dates must be provided or cleared together.');
+                        } elseif (!is_null($value) && strtotime($saleEnd) <= strtotime($value)) {
+                            $fail('The sale end date must be after the sale start date.');
+                        }
+                    },
+                ],
+
+                'sale_end' => [
+                    'sometimes',
+                    'nullable',
+                    'date',
+                    function ($attribute, $value, $fail) use ($request, $shopProduct) {
+                        $saleStart = $request->exists('sale_start')
+                            ? $request->input('sale_start')
+                            : $shopProduct->sale_start;
+
+                        if (is_null($value) !== is_null($saleStart)) {
+                            $fail('Both sale start and end dates must be provided or cleared together.');
+                        } elseif (!is_null($value) && strtotime($value) <= strtotime($saleStart)) {
+                            $fail('The sale end date must be after the sale start date.');
+                        }
+                    },
+                ],
                 'shop_sku' => [
                 'sometimes',
                 'nullable',
