@@ -588,12 +588,11 @@ class ProductController extends Controller
         }
 
         
-        $isGlobalSuperAdminAsset = $isSuperAdmin && $product->shop_id === null;
         $isCreatorOwner = $activeShopId 
             && (int) $product->shop_id === (int) $activeShopId 
             && (int) $product->creator_id === (int) $user->id;
 
-        if (!$isGlobalSuperAdminAsset && !$isCreatorOwner) {
+        if (!$isSuperAdmin && !$isCreatorOwner) {
             return response()->json([
                 'status'  => 'error',
                 'message' => 'Unauthorized. You can only update catalog assets for products created by your entity.'
