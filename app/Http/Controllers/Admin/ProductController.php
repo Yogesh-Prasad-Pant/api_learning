@@ -587,7 +587,7 @@ class ProductController extends Controller
         if (!$shopProduct) {
             return response()->json(['status' => 'error', 'message' => 'Shop product record not found.'], 404);
         }
-
+        $uploadedPath = null;
         try {
             $request->validate([
                 'local_image' => 'required|image|mimes:jpeg,png,jpg,webp|max:2048',
@@ -597,6 +597,7 @@ class ProductController extends Controller
                 $oldImage = $shopProduct->local_image;
                 
                 $path = $request->file('local_image')->store('shops/shop_products', 'public');
+                $uploadedPath = $path;
                 $shopProduct->local_image = $path;
                 $shopProduct->save();
 
@@ -618,8 +619,13 @@ class ProductController extends Controller
 
         } catch (ValidationException $e) {
             return response()->json(['status' => 'error', 'errors' => $e->errors()], 422);
-        } catch (Exception $e) {
-            return response()->json(['status' => 'error', 'message' => 'An unexpected server error occurred during upload.'], 500);
+        }  catch (Exception $e) {
+            $this->purgeFiles($uploadedPath);
+
+            return response()->json([
+                'status' => 'error',
+                'message' => 'An unexpected server error occurred during upload.'
+            ], 500);
         }
     }
 
@@ -649,7 +655,7 @@ class ProductController extends Controller
                 'message' => 'Unauthorized. You can only update catalog assets for products created by your entity.'
             ], 403);
         }
-
+        $uploadedPath = null;
         try {
             $request->validate([
                 'catalog_image' => 'required|image|mimes:jpeg,png,jpg,webp|max:2048',
@@ -659,7 +665,7 @@ class ProductController extends Controller
                 $oldImage = $product->catalog_image;
 
                 $path = $request->file('catalog_image')->store('products/catalog', 'public');
-
+                $uploadedPath = $path;
                 $product->catalog_image = $path;
                 $product->save();
 
@@ -683,6 +689,7 @@ class ProductController extends Controller
         } catch (ValidationException $e) {
             return response()->json(['status' => 'error', 'errors' => $e->errors()], 422);
         } catch (Exception $e) {
+            $this->purgeFiles($uploadedPath);
             return response()->json([
                 'status'  => 'error',
                 'message' => 'An unexpected server error occurred during catalog image upload.'
