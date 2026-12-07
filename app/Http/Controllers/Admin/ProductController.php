@@ -328,7 +328,11 @@ class ProductController extends Controller
             $query->latest();
         }
 
-        $perPage = min((int) $request->input('per_page', 20), 100);
+        $validated = $request->validate([
+            'per_page' => 'sometimes|integer|min:1|max:100',
+        ]);
+
+        $perPage = $validated['per_page'] ?? 20;
 
         return response()->json([
             'status' => 'success',
