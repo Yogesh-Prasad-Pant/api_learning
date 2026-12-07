@@ -378,7 +378,23 @@ class ProductController extends Controller
 
         try {
             $validatedData = $request->validate([
-                'price'        => 'sometimes|required|numeric|min:0',
+                'price' => [
+                        'sometimes',
+                        'required',
+                        'numeric',
+                        'min:0',
+                        function ($attribute, $value, $fail) use ($request, $shopProduct) {
+                            // If sale_price is submitted, use its new value.
+                            // Otherwise, check the existing sale price.
+                            $salePrice = $request->exists('sale_price')
+                                ? $request->input('sale_price')
+                                : $shopProduct->sale_price;
+
+                            if (!is_null($salePrice) && is_numeric($salePrice) && $salePrice >= $value) {
+                                $fail('The regular price cannot be lower than or equal to the existing sale price. Please update or clear the sale price.');
+                            }
+                        },
+                    ],
                 'sale_price'   => [
                     'nullable', 'numeric', 'min:0',
                     function ($attribute, $value, $fail) use ($request, $shopProduct) {
