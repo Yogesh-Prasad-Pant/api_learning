@@ -259,6 +259,13 @@ class ProductController extends Controller
     
     public function index(Request $request)
     {
+        $shopId = $request->active_shop?->id;
+        if (!$shopId) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Shop scope missing.'
+            ], 400);
+        }
         $validated = $request->validate([
             'q' => 'sometimes|nullable|string|max:255',
             'price' => 'sometimes|numeric|min:0',
@@ -283,11 +290,6 @@ class ProductController extends Controller
             ],
             'per_page' => 'sometimes|integer|min:1|max:100',
         ]);
-        $shopId = $request->active_shop?->id;
-        if (!$shopId) {
-            return response()->json(['status' => 'error', 'message' => 'Shop scope missing.'], 400);
-        }
-
         $query = ShopProduct::with(['product.category', 'product.brand'])
             ->where('shop_id', $shopId);
 
