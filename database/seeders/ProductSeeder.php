@@ -43,8 +43,8 @@ class ProductSeeder extends Seeder
             return $product;
         };
         // 1. Gaming Monitor
-        Product::upsertProduct(
-            ['slug' => 'samsung-odyssey-g9-49'],
+        upsertProduct(
+             'samsung-odyssey-g9-49',
             [
                 'category_id'   => $gamingLaptops,
                 'brand_id'      => $samsung,
@@ -65,8 +65,8 @@ class ProductSeeder extends Seeder
         );
 
         // 2. High-End Laptop
-        Product::upsertProduct(
-            ['slug' => 'macbook-pro-m3'],
+        upsertProduct(
+             'macbook-pro-m3',
             [
                 'category_id'   => $computers,
                 'brand_id'      => $apple,
@@ -86,8 +86,8 @@ class ProductSeeder extends Seeder
         );
 
         // 3. Footwear
-        Product::upsertProduct(
-            ['slug' => 'nike-air-jordan-1-low'],
+        upsertProduct(
+             'nike-air-jordan-1-low',
             [
                 'category_id'   => $mensShoes,
                 'brand_id'      => $nike,
@@ -106,8 +106,8 @@ class ProductSeeder extends Seeder
         );
 
         // 4. Apparel (No Brand - Unverified Test Case)
-        Product::upsertProduct(
-            ['slug' => 'generic-cotton-tshirt'],
+        upsertProduct(
+             'generic-cotton-tshirt',
             [
                 'category_id'   => $fashion,
                 'brand_id'      => null,
@@ -126,8 +126,8 @@ class ProductSeeder extends Seeder
         );
 
         // 5. Digital Service
-        Product::upsertProduct(
-            ['slug' => 'web-dev-consultation'],
+        upsertProduct(
+             'web-dev-consultation',
             [
                 'category_id'   => $services,
                 'brand_id'      => null,
@@ -147,8 +147,8 @@ class ProductSeeder extends Seeder
 
         // 6-10. Accessories batch
         for ($i = 6; $i <= 10; $i++) {
-            Product::upsertProduct(
-                ['slug' => "apple-accessory-$i"],
+            upsertProduct(
+                 "apple-accessory-$i",
                 [
                     'category_id'   => $electronics,
                     'brand_id'      => $apple,
