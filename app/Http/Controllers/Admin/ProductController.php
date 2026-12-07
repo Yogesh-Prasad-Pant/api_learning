@@ -845,11 +845,20 @@ class ProductController extends Controller
         if (!$shopProduct) {
             return response()->json(['status' => 'error', 'message' => 'Shop inventory record not found.'], 404);
         }
-        $hasLocalOrders = OrderItem::where('shop_product_id', $shopProduct->id)
-            ->whereHas('order', function ($query) use ($shopId) {
-                $query->where('shop_id', $shopId);
-            })
-            ->exists();
+        $hasLocalOrders = OrderItem::where(function ($query) use ($shopProduct, $product_id) {
+        // Current order records reference the exact shop inventory row.
+            $query->where('shop_product_id', $shopProduct->id)
+
+                // Older order records may not have shop_product_id.
+                ->orWhere(function ($legacyQuery) use ($product_id) {
+                    $legacyQuery->where('product_id', $product_id)
+                        ->whereNull('shop_product_id');
+                });
+        })
+        ->whereHas('order', function ($query) use ($shopId) {
+            $query->where('shop_id', $shopId);
+        })
+        ->exists();
 
         if ($hasLocalOrders) {
             return response()->json([
