@@ -48,7 +48,11 @@ class ProductController extends Controller
             // Base catalog specifications (Required if creating a new global product)
             'name'          => 'required_without:product_id|nullable|string|max:255',
             'category_id'   => 'nullable|exists:categories,id',
-            'brand_id'      => 'nullable|exists:brands,id',
+            'brand_id'      => ['nullable', 'integer',
+                                    Rule::exists('brands', 'id')
+                                        ->where('is_active', true)
+                                        ->whereNull('deleted_at'),
+                                ],
             'unit'          => 'required_without:product_id|nullable|string|max:50',
             'description'   => 'nullable|string',
             'video_url'     => 'nullable|url',
@@ -606,7 +610,11 @@ class ProductController extends Controller
         try {
             $validatedData = $request->validate([
                 'category_id'   => 'nullable|exists:categories,id',
-                'brand_id'      => 'nullable|exists:brands,id',
+                'brand_id'      => ['nullable', 'integer',
+                                        Rule::exists('brands', 'id')
+                                            ->where('is_active', true)
+                                            ->whereNull('deleted_at'),
+                                    ],
                 'name'          => 'sometimes|required|string|max:255',
                 'global_sku' => $isSuperAdmin
                     ? [

@@ -7,6 +7,7 @@ use App\Http\Controllers\Admin\PayoutRequestController;
 use App\Http\Controllers\Admin\CategoryRequestController;
 use App\Http\Controllers\Admin\CategoryController;
 use App\Http\Controllers\Admin\ProductController;
+use App\Http\Controllers\Admin\BrandController;
 
 Route::middleware(['auth:admin', 'super_admin'])->group(function () {
     Route::get('/super/dashboard', [AdminDashboardController::class, 'superIndex']);
@@ -41,6 +42,13 @@ Route::middleware(['auth:admin', 'super_admin'])->group(function () {
         Route::put('/global/{product_id}', [ProductController::class, 'updateGlobalProduct']);
         Route::post('/global/image/{product_id}', [ProductController::class, 'updateCatalogImage']);
         Route::delete('/global/{product_id}', [ProductController::class, 'deleteGlobalProduct']);
+    });
+    Route::prefix('brands')->group(function () {
+        Route::get('/', [BrandController::class, 'index']);
+        Route::post('/', [BrandController::class, 'store']);
+        Route::get('/{brand}', [BrandController::class, 'show']);
+        Route::match(['put', 'post'], '/{brand}', [BrandController::class, 'update']);
+        Route::delete('/{brand}', [BrandController::class, 'destroy']);
     });
    
 });
