@@ -78,7 +78,6 @@ class Category extends Model
         return $this->children()->with('allChildren');
     }
 
-
     public function isRoot(): bool
     {
         return is_null($this->parent_id);
@@ -108,6 +107,23 @@ class Category extends Model
     public function scopeOrdered($query)
     {
         return $query->where('is_active', true)->orderBy('order_priority', 'asc');
+    }
+    public function activeChildren()
+    {
+        return this->hasMany(Category::class, 'parent_id')
+            ->where('is_active', true)
+            ->orderBy('order_priority')
+            ->with('activeChildern');
+    }
+    public function updateDescendantDepths():void
+    {
+        $childern = self::where('parent_id', $this->id)-get();
+        foreach($childern as $child){
+            $child->depth = $this->depth+1;
+            $child->saveQuitely();
+            $child->updateDescendantDepths();
+        }
+
     }
 
     //

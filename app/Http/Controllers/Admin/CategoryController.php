@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use App\Models\Category;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
 use App\Http\Resources\CategoryResource;
 
 class CategoryController extends Controller
@@ -40,7 +41,7 @@ class CategoryController extends Controller
     }
     public function getCategories(Request $request)
     {
-        $query = Category::where('is_active', true)->with('parent', 'children');
+        $query = Category::where('is_active', true)->with('parent', 'activeChildren');
 
         if ($request->filled('search')) {
             $search = $request->input('search');
@@ -69,12 +70,18 @@ class CategoryController extends Controller
         $validated = $this->validateCategory($request);
 
         // Upload media files using helper method
-        $this->handleMediaUploads($request, $validated);
+        $media = $this->handleMediaUploads($request, $validated);
+        try {
+            $category = new Category($validated);
+            $this->assignGuardedFields($request, $category);
+            $category->save();
+        } catch (\Throwable $e) {
+            foreach ($media['new'] as $file) {
+                $this->deleteMediaFile($file);
+            }
 
-        $category = new Category($validated);
-        $this->assignGuardedFields($request, $category);
-        $category->save();
-
+            throw $e;
+        }
         return response()->json([
             'success' => true,
             'message' => 'Category created successfully.',
@@ -92,12 +99,22 @@ class CategoryController extends Controller
     {
         $validated = $this->validateCategory($request, $category->id);
 
-        $this->handleMediaUploads($request, $validated, $category);
+        $media = $this->handleMediaUploads($request, $validated, $category);
+        try {
+            $category->fill($validated);
+            $this->assignGuardedFields($request, $category);
+            $category->save();
+        } catch (\Throwable $e) {
+            foreach ($media['new'] as $file) {
+                $this->deleteMediaFile($file);
+            }
 
-        $category->fill($validated);
-        $this->assignGuardedFields($request, $category);
-        $category->save();
+            throw $e;
+        }
 
+        foreach ($media['old'] as $file) {
+            $this->deleteMediaFile($file);
+        }
         return response()->json([
             'success' => true,
             'message' => 'Category updated successfully.',
@@ -106,6 +123,14 @@ class CategoryController extends Controller
     }
     public function destroy(Category $category)
     {
+        $hasChildren = Category::where('parent_id', $category->id)->exists();
+        $hasProducts = \App\Models\Product::where('category_id', $category->id)->exists();
+        if ($hasChildren || $hasProducts) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Cannot delete a category that has child categories or products. Reassign them first.',
+            ], 422);
+        }
         // Delete all attached media files
         $this->deleteMediaFile($category->image);
         $this->deleteMediaFile($category->banner);
@@ -123,10 +148,14 @@ class CategoryController extends Controller
         $uniqueSlug = 'unique:categories,slug' . ($id ? ",{$id}" : '');
         $nameRule   = $id ? 'sometimes|required' : 'required';
 
-        return $request->validate([
+        $validated = $request->validate([
             'name'             => "{$nameRule}|string|max:255|{$uniqueName}",
             'slug'             => "nullable|string|max:255|{$uniqueSlug}",
-            'parent_id'        => 'nullable|exists:categories,id' . ($id ? "|different:{$id}" : ''),
+            'parent_id'        => ['nullable', 'integer', Rule::exists('categories', 'id')
+                                                        ->whereNull('deleted_at')
+                                                        ->where('is_active', true), 
+                                                        Rule::notIn([$id]),
+                                    ],
             'image'            => 'nullable|image|mimes:jpeg,png,jpg,webp|max:2048',
             'banner'           => 'nullable|image|mimes:jpeg,png,jpg,webp|max:2048',
             'icon'             => 'nullable|string|max:255',
@@ -141,22 +170,44 @@ class CategoryController extends Controller
             'commission_rate'  => 'nullable|numeric|min:0|max:100',
             'attributes'       => 'nullable|array',
         ]);
+
+        if (!empty($validated['parent_id']) && $id && $this->isDescendantCategory($id, (int) $validated['parent_id'])) 
+        {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'parent_id' => ['A category cannot have one of its descendants as its parent.'],
+            ]);
+        }
+        return $validated;
     }
-    private function handleMediaUploads(Request $request, array &$validated, ?Category $category = null): void
+    private function handleMediaUploads(Request $request, array &$validated, ?Category $category = null): array
     {
+        $oldFiles = [];
+        $newFiles = [];
+
         if ($request->hasFile('image')) {
-            if ($category) {
-                $this->deleteMediaFile($category->image);
+            $newFiles['image'] = $request->file('image')->store('categories', 'public');
+
+            if ($category && $category->image) {
+                $oldFiles[] = $category->image;
             }
-            $validated['image'] = $request->file('image')->store('categories', 'public');
+
+            $validated['image'] = $newFiles['image'];
         }
 
         if ($request->hasFile('banner')) {
-            if ($category) {
-                $this->deleteMediaFile($category->banner);
+            $newFiles['banner'] = $request->file('banner')->store('categories/banners', 'public');
+
+            if ($category && $category->banner) {
+                $oldFiles[] = $category->banner;
             }
-            $validated['banner'] = $request->file('banner')->store('categories/banners', 'public');
+
+            $validated['banner'] = $newFiles['banner'];
         }
+
+        return [
+            'old' => $oldFiles,
+            'new' => $newFiles,
+        ];
     }
     private function deleteMediaFile(?string $filePath): void
     {
@@ -178,5 +229,27 @@ class CategoryController extends Controller
         if ($request->has('commission_rate')) {
             $category->commission_rate = $request->input('commission_rate');
         }
+    }
+    private function isDescendantCategory(int $categoryId, int $candidateParentId): bool
+    {
+        $parentIds = [$categoryId];
+        $visited = [];
+
+        while (!empty($parentIds)) {
+            $childIds = Category::whereIn('parent_id', $parentIds)
+                ->pluck('id')
+                ->all();
+
+            $childIds = array_diff($childIds, $visited);
+
+            if (in_array($candidateParentId, $childIds)) {
+                return true;
+            }
+
+            $visited = array_merge($visited, $childIds);
+            $parentIds = $childIds;
+        }
+
+        return false;
     }
 }

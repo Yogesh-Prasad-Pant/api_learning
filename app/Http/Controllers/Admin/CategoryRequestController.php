@@ -7,6 +7,8 @@ use App\Models\Category;
 use App\Models\CategoryRequest;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class CategoryRequestController extends Controller
 {
@@ -15,7 +17,11 @@ class CategoryRequestController extends Controller
         $validated = $request->validate([
             'name'                => ['required', 'string', 'max:255'],
             'reason'              => ['nullable', 'string', 'max:1000'],
-            'suggested_parent_id' => ['nullable', 'exists:categories,id'],
+            'suggested_parent_id' => ['nullable', 'integer',
+                                        Rule::exists('categories', 'id')
+                                            ->whereNull('deleted_at')
+                                            ->where('is_active', true),
+                                     ],
         ]);
 
         $shop = $request->active_shop;
@@ -34,6 +40,7 @@ class CategoryRequestController extends Controller
             'data'    => $categoryRequest->load('suggestedParent:id,name'),
         ], 201);
     }
+
     public function myShopRequest(Request $request){
         $shop = $request->active_shop;
         $shopId = $shop ? $shop->id : null;
@@ -50,6 +57,7 @@ class CategoryRequestController extends Controller
             'data'   => $requests,
         ]);
     }
+
     public function update(Request $request, $id){
         $shop = $request->active_shop;
         $shopId = $shop ? $shop->id : null;
@@ -69,7 +77,11 @@ class CategoryRequestController extends Controller
         $validated = $request->validate([
             'name'                => ['required', 'string', 'max:255'],
             'reason'              => ['nullable', 'string', 'max:1000'],
-            'suggested_parent_id' => ['nullable', 'exists:categories,id'],
+            'suggested_parent_id' => ['nullable', 'integer',
+                                        Rule::exists('categories', 'id')
+                                            ->whereNull('deleted_at')
+                                            ->where('is_active', true),
+                                     ],
         ]);
 
         $categoryRequest->update($validated);
@@ -79,6 +91,7 @@ class CategoryRequestController extends Controller
             'data'    => $categoryRequest->load('suggestedParent:id,name'),
         ]);
     }
+
     public function destroy(Request $request, $id){
         $shop = $request->active_shop;
         $shopId = $shop ? $shop->id : null;
@@ -104,6 +117,10 @@ class CategoryRequestController extends Controller
            // SUPERADMIN METHODS   
                                     
     public function index(Request $request){
+        $request->validate([
+            'status' => ['nullable', Rule::in(['pending', 'approved', 'rejected'])],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+        ]);
         $query = CategoryRequest::with([
             'shop:id,name',
             'admin:id,name,email',
@@ -121,41 +138,74 @@ class CategoryRequestController extends Controller
             'data'   => $requests,
         ]);
     }
+
     public function approve(Request $request, $id){
-        $categoryRequest = CategoryRequest::findOrFail($id);
-
-        if ($categoryRequest->status !== 'pending') {
-            return response()->json([
-                'message' => 'This request has already been processed.'
-            ], 422);
-        }
-
         $validated = $request->validate([
-            'name'            => 'required|string|max:255',
-            'parent_id'       => 'nullable|exists:categories,id',
-            'commission_rate' => 'nullable|numeric|min:0|max:100',
-            'admin_note'      => 'nullable|string|max:500',
+            'name' => ['required', 'string', 'max:255'],
+            'parent_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('categories', 'id')
+                    ->whereNull('deleted_at')
+                    ->where('is_active', true),
+            ],
+            'commission_rate' => ['nullable', 'numeric', 'min:0', 'max:100'],
+            'admin_note' => ['nullable', 'string', 'max:500'],
         ]);
 
-        DB::transaction(function () use ($categoryRequest, $validated) {
-            $category = new Category();
-            $category->name      = $validated['name'];
-            $category->parent_id = $validated['parent_id'] ?? $categoryRequest->suggested_parent_id;
+        DB::transaction(function () use ($id, $validated) {
 
-            if (isset($validated['commission_rate'])) {
-                $category->commission_rate = $validated['commission_rate'];
+            $categoryRequest = CategoryRequest::whereKey($id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($categoryRequest->status !== 'pending') {
+                throw ValidationException::withMessages([
+                    'request' => ['This request has already been processed.'],
+                ]);
             }
+
+            // Use the selected parent, or fall back to the suggested parent.
+            $parentId = $validated['parent_id']
+                ?? $categoryRequest->suggested_parent_id;
+
+            // Check the fallback parent too, because it wasn't supplied by the admin.
+            if ($parentId && !Category::where('id', $parentId)
+                ->where('is_active', true)
+                ->exists()) {
+                throw ValidationException::withMessages([
+                    'parent_id' => ['The selected parent category is no longer active or available.'],
+                ]);
+            }
+
+            // Prevent duplicate names, including soft-deleted categories.
+            $duplicateExists = Category::withTrashed()
+                ->whereRaw('LOWER(name) = ?', [mb_strtolower($validated['name'])])
+                ->exists();
+
+            if ($duplicateExists) {
+                throw ValidationException::withMessages([
+                    'name' => ['A category with this name already exists.'],
+                ]);
+            }
+
+            $category = new Category();
+            $category->name = $validated['name'];
+            $category->parent_id = $parentId;
+            $category->commission_rate = $validated['commission_rate'] ?? null;
             $category->is_active = true;
             $category->save();
 
-            // Link category to shop
+            // Attach the new category to the requesting shop.
             if ($categoryRequest->shop) {
-                $categoryRequest->shop->categories()->syncWithoutDetaching([$category->id]);
+                $categoryRequest->shop->categories()
+                    ->syncWithoutDetaching([$category->id]);
             }
 
             $categoryRequest->update([
-                'status'     => 'approved',
-                'admin_note' => $validated['admin_note'] ?? 'Approved and attached to your shop.',
+                'status' => 'approved',
+                'admin_note' => $validated['admin_note']
+                    ?? 'Approved and attached to your shop.',
             ]);
         });
 
@@ -163,6 +213,7 @@ class CategoryRequestController extends Controller
             'message' => 'Category request approved, master category created, and linked to shop successfully.',
         ]);
     }
+
     public function reject(Request $request, $id){
         $categoryRequest = CategoryRequest::findOrFail($id);
 

@@ -6,6 +6,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\Facades\Storage;
 
+
 class CategoryResource extends JsonResource
 {
     /**
@@ -28,7 +29,7 @@ class CategoryResource extends JsonResource
             
             // Safe conditional loading for nested relations
             'parent'   => new CategoryResource($this->whenLoaded('parent')),
-            'children' => CategoryResource::collection($this->whenLoaded('children')),
+            'children' => CategoryResource::collection($this->whenLoaded('activeChildren')),
         ];
     }
 }
