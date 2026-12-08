@@ -26,6 +26,7 @@ class Category extends Model
         'icon',
         'is_menu',
         'depth',
+        'description',
         
     ];
 
@@ -38,32 +39,37 @@ class Category extends Model
                        ];
     
     protected static function boot()
-{
-    parent::boot();
-    static::creating(function ($category) {
-        $category->slug = $category->slug ?? Str::slug($category->name);
-        
-        // Auto-calculate depth
-        if ($category->parent_id) {
-            $parentDepth = static::where('id', $category->parent_id)->value('depth');
-            $category->depth = ($parentDepth ?? 0) + 1;
-        }
-    });
-    static::updating(function ($category) {
-            if ($category->isDirty('slug') && empty($category->slug)) {
-                $category->slug = Str::slug($category->name);
-            }
-
-            if ($category->isDirty('parent_id')) {
-                if ($category->parent_id) {
-                    $parentDepth = static::where('id', $category->parent_id)->value('depth');
-                    $category->depth = ($parentDepth ?? 0) + 1;
-                } else {
-                    $category->depth = 0;
-                }
+    {
+        parent::boot();
+        static::creating(function ($category) {
+            $category->slug = $category->slug ?? Str::slug($category->name);
+            
+            // Auto-calculate depth
+            if ($category->parent_id) {
+                $parentDepth = static::where('id', $category->parent_id)->value('depth');
+                $category->depth = ($parentDepth ?? 0) + 1;
             }
         });
-}
+        static::updating(function ($category) {
+                if ($category->isDirty('slug') && empty($category->slug)) {
+                    $category->slug = Str::slug($category->name);
+                }
+
+                if ($category->isDirty('parent_id')) {
+                    if ($category->parent_id) {
+                        $parentDepth = static::where('id', $category->parent_id)->value('depth');
+                        $category->depth = ($parentDepth ?? 0) + 1;
+                    } else {
+                        $category->depth = 0;
+                    }
+                }
+            });
+            static::saved(function ($category) {
+                if ($category->wasChanged('parent_id')) {
+                    $category->updateDescendantDepths();
+                }
+            });
+    }
     public function parent(){
         return $this->belongsTo(Category::class, 'parent_id');
     }
@@ -73,57 +79,46 @@ class Category extends Model
     public function shops(){
         return $this->belongsToMany(Shop::class, 'category_shop')->withTimestamps();
     }
-    public function allChildren()
-    {
+    public function allChildren(){
         return $this->children()->with('allChildren');
     }
-
-    public function isRoot(): bool
-    {
+    public function isRoot(): bool{
         return is_null($this->parent_id);
     }
-
     // Recursive Parent Relationship (for Breadcrumbs)
-    public function allParents()
-    {
+    public function allParents(){
         return $this->parent()->with('allParents');
     }
     // Recursive Commission logic
-    public function getEffectiveCommissionAttribute(): float
-    {
+    public function getEffectiveCommissionAttribute(): float{
         if ($this->commission_rate > 0) {
             return $this->commission_rate;
         }
         return $this->parent ? $this->parent->getEffectiveCommissionAttribute() : 0.00;
     }
-    public function scopeRoots($query)
-    {
+    public function scopeRoots($query){
         return $query->whereNull('parent_id');
     }
-    public function scopeInMenu($query)
-    {
+    public function scopeInMenu($query){
         return $query->where('is_menu', true)->where('is_active', true);
     }
-    public function scopeOrdered($query)
-    {
+    public function scopeOrdered($query){
         return $query->where('is_active', true)->orderBy('order_priority', 'asc');
     }
-    public function activeChildren()
-    {
-        return this->hasMany(Category::class, 'parent_id')
+    public function activeChildren(){
+        return $this->hasMany(Category::class, 'parent_id')
             ->where('is_active', true)
             ->orderBy('order_priority')
-            ->with('activeChildern');
+            ->with('activeChildren');
     }
-    public function updateDescendantDepths():void
-    {
-        $childern = self::where('parent_id', $this->id)-get();
-        foreach($childern as $child){
-            $child->depth = $this->depth+1;
-            $child->saveQuitely();
+    public function updateDescendantDepths(): void{
+        $children = self::where('parent_id', $this->id)->get();
+
+        foreach ($children as $child) {
+            $child->depth = $this->depth + 1;
+            $child->saveQuietly();
             $child->updateDescendantDepths();
         }
-
     }
 
     //
