@@ -38,11 +38,22 @@ class BrandController extends Controller
         if ($request->boolean('featured')) {
             $query->where('is_featured', true);
         }
-
+        $perPage = max(1, min((int) $request->input('per_page', 20), 100));
         $brands = $query
             ->orderBy('order_priority')
             ->orderBy('name')
-            ->paginate(min((int) $request->input('per_page', 20), 100));
+            ->paginate($perPage);
+        $brands->getCollection()->transform(function ($brand) {
+                $brand->logo_url = $brand->logo
+                    ? asset('storage/' . $brand->logo)
+                    : null;
+
+                $brand->banner_url = $brand->banner
+                    ? asset('storage/' . $brand->banner)
+                    : null;
+
+                return $brand;
+            });
 
         return response()->json([
             'success' => true,
@@ -67,6 +78,17 @@ class BrandController extends Controller
                 'message' => 'Brand not found.',
             ], 404);
         }
+        $brands->getCollection()->transform(function ($brand) {
+            $brand->logo_url = $brand->logo
+                ? asset('storage/' . $brand->logo)
+                : null;
+
+            $brand->banner_url = $brand->banner
+                ? asset('storage/' . $brand->banner)
+                : null;
+
+            return $brand;
+        });
 
         return response()->json([
             'success' => true,
