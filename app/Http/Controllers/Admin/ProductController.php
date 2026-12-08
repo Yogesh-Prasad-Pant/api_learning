@@ -450,7 +450,25 @@ class ProductController extends Controller
                     }
                 ],
                 'stock'        => 'sometimes|required|integer|min:0',
-                'min_order'    => 'integer|min:1',
+                'min_order' => [
+                    'sometimes',
+                    'required',
+                    'integer',
+                    'min:1',
+                    function ($attribute, $value, $fail) use ($request, $shopProduct) {
+                        $maxOrder = $request->exists('max_order')
+                            ? $request->input('max_order')
+                            : $shopProduct->max_order;
+
+                        if (
+                            !is_null($maxOrder) &&
+                            is_numeric($maxOrder) &&
+                            $maxOrder <= $value
+                        ) {
+                            $fail('The max order must be greater than the minimum order.');
+                        }
+                    },
+                ],
                 'max_order'    => [
                     'nullable', 'integer',
                     function ($attribute, $value, $fail) use ($request, $shopProduct) {
