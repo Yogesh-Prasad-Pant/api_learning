@@ -27,8 +27,15 @@ class MarketplaceController extends Controller
             },
             'shop' => fn($q) => $q->select('id', 'shop_name', 'slug', 'logo', 'rating', 'address', 'latitude', 'longitude', 'is_open'),
         ])
-        ->where('is_available', true)
-        ->where('stock', '>', 0);
+        ->whereHas('product')
+        ->whereHas('shop', function ($shopQuery) {
+            $shopQuery->where('status', 'active')
+                ->whereHas('owner', function ($ownerQuery) {
+                    $ownerQuery->where('status', 'active')
+                        ->where('kyc_status', 'verified')
+                        ->where('is_verified', true);
+                });
+        });
 
         // 1. Keyword search (Product name, description, or Shop name)
         if ($request->filled('q')) {

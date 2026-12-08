@@ -16,7 +16,12 @@ class StorefrontController extends Controller
     public function show(Request $request, string $slug): JsonResponse
     {
         // 1. Fetch active shop profile using exact model attributes
-        $shop = Shop::where('slug', $slug)
+        $shop = Shop::where('slug', $slug)->where('status', 'active')
+                                          ->whereHas('owner', function ($ownerQuery) {
+                                                $ownerQuery->where('status', 'active')
+                                                            ->where('kyc_status', 'verified')
+                                                            ->where('is_verified', true);
+                                            })
             ->firstOrFail([
                 'id',
                 'admin_id',
