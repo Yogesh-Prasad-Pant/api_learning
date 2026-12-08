@@ -270,7 +270,19 @@ class ProductController extends Controller
             'q' => 'sometimes|nullable|string|max:255',
             'price' => 'sometimes|numeric|min:0',
             'min_price' => 'sometimes|numeric|min:0',
-            'max_price' => 'sometimes|numeric|min:0',
+            'max_price' => [
+                'sometimes',
+                'numeric',
+                'min:0',
+                function ($attribute, $value, $fail) use ($request) {
+                    if (
+                        $request->filled('min_price') &&
+                        $value < $request->input('min_price')
+                    ) {
+                        $fail('The maximum price must be greater than or equal to the minimum price.');
+                    }
+                },
+            ],
             'status' => [
                 'sometimes',
                 'string',
