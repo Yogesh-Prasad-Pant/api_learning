@@ -155,41 +155,33 @@ class ProductController extends Controller
                     $uploadedLocalImage = $request->file('local_image')
                         ->store('shops/shop_products', 'public');
                 }
-                $shopProduct = DB::transaction(function () use (
-                    $existingShopProduct,
-                    $shopId,
-                    $productId,
-                    $validatedData,
-                    $uploadedLocalImage
-                ) {
-                    $shopProduct = $existingShopProduct ?? new ShopProduct();
-
-                    if ($shopProduct->trashed()) {
-                        $shopProduct->restore();
-                    }
-
-                    $shopProduct->shop_id = $shopId;
-                    $shopProduct->product_id = $productId;
-
-                    if (array_key_exists('shop_sku', $validatedData)) {
-                        $shopProduct->shop_sku = $validatedData['shop_sku'];
-                    }
-
-                    $shopProduct->price = $validatedData['price'] ?? 0;
-                    $shopProduct->sale_price = $validatedData['sale_price'] ?? null;
-                    $shopProduct->stock = $validatedData['stock'] ?? 0;
-                    $shopProduct->min_order = $validatedData['min_order'] ?? 1;
-                    $shopProduct->max_order = $validatedData['max_order'] ?? null;
-                    $shopProduct->is_available = $validatedData['is_available'] ?? true;
-                    $shopProduct->sale_start = $validatedData['sale_start'] ?? null;
-                    $shopProduct->sale_end = $validatedData['sale_end'] ?? null;
-                    $shopProduct->local_image = $uploadedLocalImage ?? $shopProduct->local_image;
-
-                    $shopProduct->save();
-
-                    return $shopProduct;
-                });
-
+                $oldLocalImage = $existingShopProduct?->local_image;
+                $shopProduct = DB::transaction(function () use  ($existingShopProduct , $shopId , $productId , $validatedData , $uploadedLocalImage) 
+                    {
+                        $shopProduct = $existingShopProduct ?? new ShopProduct();
+                        if ($shopProduct->trashed()) {
+                            $shopProduct->restore();
+                        }
+                        $shopProduct->shop_id = $shopId;
+                        $shopProduct->product_id = $productId;
+                        if (array_key_exists('shop_sku', $validatedData)) {
+                            $shopProduct->shop_sku = $validatedData['shop_sku'];
+                        }
+                        $shopProduct->price = $validatedData['price'] ?? 0;
+                        $shopProduct->sale_price = $validatedData['sale_price'] ?? null;
+                        $shopProduct->stock = $validatedData['stock'] ?? 0;
+                        $shopProduct->min_order = $validatedData['min_order'] ?? 1;
+                        $shopProduct->max_order = $validatedData['max_order'] ?? null;
+                        $shopProduct->is_available = $validatedData['is_available'] ?? true;
+                        $shopProduct->sale_start = $validatedData['sale_start'] ?? null;
+                        $shopProduct->sale_end = $validatedData['sale_end'] ?? null;
+                        $shopProduct->local_image = $uploadedLocalImage ?? $shopProduct->local_image;
+                        $shopProduct->save();
+                        return $shopProduct;
+                    });
+                if ($uploadedLocalImage && $oldLocalImage) {
+                    $this->purgeFiles($oldLocalImage);
+                }
                 return response()->json([
                     'status' => 'success',
                     'message' => 'Catalog product successfully added to your storefront.',
