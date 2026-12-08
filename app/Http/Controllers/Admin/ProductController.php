@@ -490,9 +490,13 @@ class ProductController extends Controller
 
                         if (is_null($value) !== is_null($saleEnd)) {
                             $fail('Both sale start and end dates must be provided or cleared together.');
-                        } elseif (!is_null($value) && strtotime($saleEnd) <= strtotime($value)) {
-                            $fail('The sale end date must be after the sale start date.');
-                        }
+                        }  elseif (!is_null($value) && !is_null($saleEnd)) {
+                                $endTimestamp = strtotime((string) $saleEnd);
+                                $startTimestamp = strtotime((string) $value);
+                                if ($endTimestamp !== false && $startTimestamp !== false && $endTimestamp <= $startTimestamp) {
+                                    $fail('The sale end date must be after the sale start date.');
+                                }
+                            }
                     },
                 ],
 
@@ -507,8 +511,12 @@ class ProductController extends Controller
 
                         if (is_null($value) !== is_null($saleStart)) {
                             $fail('Both sale start and end dates must be provided or cleared together.');
-                        } elseif (!is_null($value) && strtotime($value) <= strtotime($saleStart)) {
-                            $fail('The sale end date must be after the sale start date.');
+                        } elseif (!is_null($value) && !is_null($saleStart)) { 
+                            $endTimestamp = strtotime((string) $value); 
+                            $startTimestamp = strtotime((string) $saleStart);
+                            if ( $endTimestamp !== false && $startTimestamp !== false && $endTimestamp <= $startTimestamp) {
+                                $fail('The sale end date must be after the sale start date.');
+                            }
                         }
                     },
                 ],
