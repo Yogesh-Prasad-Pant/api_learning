@@ -60,11 +60,40 @@ class ProductController extends Controller
             'price'         => $shopId ? 'required|numeric|min:0' : 'nullable|numeric|min:0',
             'stock'         => $shopId ? 'required|integer|min:0' : 'nullable|integer|min:0',
             'sale_price'    => 'nullable|numeric|min:0|lt:price',
-            'min_order'     => 'integer|min:1',
-            'max_order'     => 'nullable|integer|gt:min_order',
+            'min_order' => [
+                'sometimes',
+                'required',
+                'integer',
+                'min:1',
+            ],
+
+            'max_order' => [
+                'nullable',
+                'integer',
+                function ($attribute, $value, $fail) use ($request) {
+                    if (!is_null($value)) {
+                        $minOrder = $request->input('min_order', 1);
+
+                        if (is_numeric($minOrder) && $value <= $minOrder) {
+                            $fail('The max order must be greater than the minimum order.');
+                        }
+                    }
+                },
+            ],
+
+            'sale_start' => [
+                'nullable',
+                'date',
+                'required_with:sale_end',
+            ],
+
+            'sale_end' => [
+                'nullable',
+                'date',
+                'required_with:sale_start',
+                'after:sale_start',
+            ],
             'is_available'  => 'boolean',
-            'sale_start'    => 'nullable|date',
-            'sale_end'      => 'nullable|date|required_with:sale_start|after:sale_start',
             'local_image'   => 'nullable|image|mimes:jpeg,png,jpg,webp|max:2048',
             'global_sku' => $isSuperAdmin ? ['nullable', 'string', 'max:100', Rule::unique('products', 'sku')] : ['prohibited'],
             'shop_sku' => $shopId ? ['nullable', 'string', 'max:100', $shopSkuRule] : ['prohibited'],
