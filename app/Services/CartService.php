@@ -90,10 +90,11 @@ class CartService
             ->where('shop_product_id', $shopProduct->id);
 
         if ($normalizedAttributes) {
-            // Native Laravel JSON query (Database independent)
-            $query->where('attributes', $normalizedAttributes);
+            $existingItem = $query->get()->first(function (CartItem $item) use ($normalizedAttributes) {
+                return $this->normalizeAttributes($item->attributes) === $normalizedAttributes;
+            });
         } else {
-            $query->whereNull('attributes');
+            $existingItem = $query->whereNull('attributes')->first();
         }
 
         $existingItem = $query->first();
