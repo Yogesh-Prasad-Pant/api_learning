@@ -7,6 +7,7 @@ use App\Models\CartItem;
 use App\Models\ShopProduct;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
+use Illuminate\Support\Facades\DB;
 
 class CartService
 {
@@ -44,6 +45,37 @@ class CartService
         ksort($attributes);
         return $attributes;
     }
+        /**
+     * Ensure a product can currently be purchased.
+     */
+    private function ensurePurchasable(ShopProduct $shopProduct, int $quantity): void
+    {
+        $shopProduct->loadMissing(['shop.owner', 'product']);
+
+        if (!$shopProduct->product) {
+            throw ValidationException::withMessages([
+                'product' => ['This product is no longer available.'],
+            ]);
+        }
+
+        if (!$shopProduct->is_available) {
+            throw ValidationException::withMessages([
+                'product' => ['This product is currently unavailable.'],
+            ]);
+        }
+
+        if (!$shopProduct->shop || !$shopProduct->shop->canAcceptOrders()) {
+            throw ValidationException::withMessages([
+                'shop' => ['This shop is currently unable to accept orders.'],
+            ]);
+        }
+
+        if ($quantity < 1 || $quantity > $shopProduct->stock) {
+            throw ValidationException::withMessages([
+                'quantity' => ["Only {$shopProduct->stock} unit(s) available in stock."],
+            ]);
+        }
+    }
 
     /**
      * Add or update an item within the active cart.
@@ -69,11 +101,7 @@ class CartService
         $currentQty = $existingItem ? $existingItem->quantity : 0;
         $totalQty = $currentQty + $quantity;
 
-        if (isset($shopProduct->stock) && $totalQty > $shopProduct->stock) {
-            throw ValidationException::withMessages([
-                'quantity' => ["Only {$shopProduct->stock} unit(s) available in stock."]
-            ]);
-        }
+        $this->ensurePurchasable($shopProduct, $totalQty);
 
         if ($existingItem) {
             $existingItem->update(['quantity' => $totalQty]);
@@ -94,16 +122,20 @@ class CartService
      */
     public function syncGuestCart(int $userId, array $items): void
     {
-        $userCart = Cart::firstOrCreate(['user_id' => $userId]);
+        DB::transaction(function () use ($userId, $items) {
+            $userCart = Cart::firstOrCreate([
+                'user_id' => $userId,
+            ]);
 
-        foreach ($items as $item) {
-            $this->addItem(
-                $userCart,
-                $item['shop_product_id'],
-                $item['quantity'],
-                $item['attributes'] ?? null
-            );
-        }
+            foreach ($items as $item) {
+                $this->addItem(
+                    $userCart,
+                    $item['shop_product_id'],
+                    $item['quantity'],
+                    $item['attributes'] ?? null
+                );
+            }
+        });
     }
 
     /**
@@ -116,12 +148,13 @@ class CartService
             ->firstOrFail();
 
         $shopProduct = $cartItem->shopProduct;
-
-        if (isset($shopProduct->stock) && $quantity > $shopProduct->stock) {
+        if (!$shopProduct) {
             throw ValidationException::withMessages([
-                'quantity' => ["Only {$shopProduct->stock} unit(s) available in stock."]
+                'product' => ['This product is no longer available.'],
             ]);
         }
+
+        $this->ensurePurchasable($shopProduct, $quantity);
 
         $payload = ['quantity' => $quantity];
         if ($attributes !== null) {

@@ -22,17 +22,14 @@ class CartController extends Controller
             $shop = $items->first()->shop;
 
             $shopSubtotal = $items->sum(function ($item) {
-                // Resolves sale price or regular price safely
-                $unitPrice = $item->shopProduct->sale_price 
-                    ?? $item->shopProduct->price 
-                    ?? 0;
+                $unitPrice = $item->shopProduct?->effective_price ?? 0;
 
                 return $item->quantity * $unitPrice;
             });
 
             return [
                 'shop_id'   => $shopId,
-                'shop_name' => $shop->name ?? 'Unknown Shop',
+                'shop_name' => $shop->shop_name ?? 'Unknown Shop',
                 'subtotal'  => round($shopSubtotal, 2),
                 'items'     => $items,
             ];
