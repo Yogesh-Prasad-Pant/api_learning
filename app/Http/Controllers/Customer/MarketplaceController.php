@@ -50,6 +50,7 @@ class MarketplaceController extends Controller
                     )->with([
                         'category:id,name,slug',
                         'brand:id,name,slug,logo',
+                        'images:id,product_id,image_path,sort_order',
                     ]);
                 },
                 'shop' => function ($q) {
@@ -197,10 +198,40 @@ class MarketplaceController extends Controller
         }
 
         $products = $query->paginate($perPage);
-
-        // Append effective price to each marketplace item.
         $products->getCollection()->each(function ($item) {
             $item->append('effective_price');
+
+            $item->local_image_url = $item->local_image
+                ? asset('storage/' . $item->local_image)
+                : null;
+
+            if ($item->shop) {
+                $item->shop->logo_url = $item->shop->logo
+                    ? asset('storage/' . $item->shop->logo)
+                    : null;
+            }
+
+            $product = $item->product;
+
+            if (!$product) {
+                return;
+            }
+
+            $product->catalog_image_url = $product->catalog_image
+                ? asset('storage/' . $product->catalog_image)
+                : null;
+
+            if ($product->brand) {
+                $product->brand->logo_url = $product->brand->logo
+                    ? asset('storage/' . $product->brand->logo)
+                    : null;
+            }
+
+            $product->images->each(function ($image) {
+                $image->image_url = $image->image_path
+                    ? asset('storage/' . $image->image_path)
+                    : null;
+            });
         });
 
         return response()->json([
