@@ -78,17 +78,13 @@ class BrandController extends Controller
                 'message' => 'Brand not found.',
             ], 404);
         }
-        $brands->getCollection()->transform(function ($brand) {
-            $brand->logo_url = $brand->logo
-                ? asset('storage/' . $brand->logo)
-                : null;
+        $brand->logo_url = $brand->logo
+            ? asset('storage/' . $brand->logo)
+            : null;
 
-            $brand->banner_url = $brand->banner
-                ? asset('storage/' . $brand->banner)
-                : null;
-
-            return $brand;
-        });
+        $brand->banner_url = $brand->banner
+            ? asset('storage/' . $brand->banner)
+            : null;
 
         return response()->json([
             'success' => true,

@@ -3,7 +3,6 @@
 namespace App\Http\Controllers\Customer;
 
 use App\Http\Controllers\Controller;
-use App\Models\Shop;
 use App\Models\ShopProduct;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -11,86 +10,202 @@ use Illuminate\Http\Request;
 class MarketplaceController extends Controller
 {
     /**
-     * Global product discovery feed using model relationships & custom scopes.
-     * Route: GET /api/v1/marketplace/products
+     * Global product discovery feed.
      */
     public function index(Request $request): JsonResponse
     {
-        $userLat = $request->query('latitude');
-        $userLng = $request->query('longitude');
+        // Validate marketplace filters.
+        $filters = $request->validate([
+            'q' => 'sometimes|nullable|string|max:100',
+            'category_id' => 'sometimes|nullable|integer|exists:categories,id',
+            'brand_id' => 'sometimes|nullable|integer|exists:brands,id',
 
-        // Query ShopProduct pivot records directly
-        $query = ShopProduct::with([
-            'product' => function ($q) {
-                $q->select('id', 'category_id', 'brand_id', 'name', 'slug', 'catalog_image')
-                  ->with(['category:id,name,slug', 'brand:id,name,slug,logo']);
-            },
-            'shop' => fn($q) => $q->select('id', 'shop_name', 'slug', 'logo', 'rating', 'address', 'latitude', 'longitude', 'is_open'),
-        ])
-        ->whereHas('product')
-        ->whereHas('shop', function ($shopQuery) {
-            $shopQuery->where('status', 'active')
-                ->whereHas('owner', function ($ownerQuery) {
-                    $ownerQuery->where('status', 'active')
-                        ->where('kyc_status', 'verified')
-                        ->where('is_verified', true);
-                });
-        });
+            'latitude' => 'sometimes|required_with:longitude|numeric|between:-90,90',
+            'longitude' => 'sometimes|required_with:latitude|numeric|between:-180,180',
+            'radius' => 'sometimes|numeric|min:1|max:100',
 
-        // 1. Keyword search (Product name, description, or Shop name)
-        if ($request->filled('q')) {
-            $keyword = $request->q;
+            'sort' => 'sometimes|in:nearest,cheapest,expensive,latest',
+            'per_page' => 'sometimes|integer|min:1|max:100',
+        ]);
+
+        $userLat = $filters['latitude'] ?? null;
+        $userLng = $filters['longitude'] ?? null;
+        $hasCoordinates = $userLat !== null && $userLng !== null;
+
+        $radius = $filters['radius'] ?? 10;
+        $perPage = $filters['per_page'] ?? 20;
+
+        // Load product and shop information.
+        $query = ShopProduct::query()
+            ->select('shop_products.*')
+            ->with([
+                'product' => function ($q) {
+                    $q->select(
+                        'id',
+                        'category_id',
+                        'brand_id',
+                        'name',
+                        'slug',
+                        'catalog_image'
+                    )->with([
+                        'category:id,name,slug',
+                        'brand:id,name,slug,logo',
+                    ]);
+                },
+                'shop' => function ($q) {
+                    $q->select(
+                        'id',
+                        'shop_name',
+                        'slug',
+                        'logo',
+                        'rating',
+                        'address',
+                        'latitude',
+                        'longitude',
+                        'is_open'
+                    );
+                },
+            ])
+            ->where('shop_products.is_available', true)
+            ->where('shop_products.stock', '>', 0)
+            ->whereHas('product')
+            ->whereHas('shop', function ($shopQuery) {
+                $shopQuery->where('status', 'active')
+                    ->whereHas('owner', function ($ownerQuery) {
+                        $ownerQuery->where('status', 'active')
+                            ->where('kyc_status', 'verified')
+                            ->where('is_verified', true);
+                    });
+            });
+
+        // Calculate distance in the main query when coordinates are provided.
+        if ($hasCoordinates) {
+            $query->join(
+                'shops',
+                'shops.id',
+                '=',
+                'shop_products.shop_id'
+            );
+
+            $distanceFormula = '
+                (6371 * ACOS(
+                    LEAST(1, GREATEST(-1,
+                        COS(RADIANS(?))
+                        * COS(RADIANS(shops.latitude))
+                        * COS(RADIANS(shops.longitude) - RADIANS(?))
+                        + SIN(RADIANS(?))
+                        * SIN(RADIANS(shops.latitude))
+                    ))
+                ))
+            ';
+
+            $query->selectRaw(
+                "{$distanceFormula} AS distance",
+                [$userLat, $userLng, $userLat]
+            );
+
+            $query->whereNotNull('shops.latitude')
+                ->whereNotNull('shops.longitude')
+                ->whereRaw(
+                    "{$distanceFormula} <= ?",
+                    [$userLat, $userLng, $userLat, $radius]
+                );
+        }
+
+        // Search products and shops.
+        if (!empty($filters['q'])) {
+            $keyword = $filters['q'];
+
             $query->where(function ($q) use ($keyword) {
-                $q->whereHas('product', function ($p) use ($keyword) {
-                    $p->where('name', 'like', "%{$keyword}%")
-                      ->orWhere('description', 'like', "%{$keyword}%");
+                $q->whereHas('product', function ($productQuery) use ($keyword) {
+                    $productQuery->where('name', 'like', "%{$keyword}%")
+                        ->orWhere('description', 'like', "%{$keyword}%");
                 })
-                ->orWhereHas('shop', function ($s) use ($keyword) {
-                    $s->where('shop_name', 'like', "%{$keyword}%");
+                ->orWhereHas('shop', function ($shopQuery) use ($keyword) {
+                    $shopQuery->where('shop_name', 'like', "%{$keyword}%");
                 });
             });
         }
 
-        // 2. Category & Brand filters
-        if ($request->filled('category_id')) {
-            $query->whereHas('product', fn($q) => $q->where('category_id', $request->category_id));
-        }
-
-        if ($request->filled('brand_id')) {
-            $query->whereHas('product', fn($q) => $q->where('brand_id', $request->brand_id));
-        }
-
-        // 3. Filtering by location using Shop::scopeNear
-        if ($userLat && $userLng) {
-            $radius = $request->get('radius', 10);
-            $query->whereHas('shop', function ($s) use ($userLat, $userLng, $radius) {
-                $s->near($userLat, $userLng, $radius);
+        // Category filter.
+        if (!empty($filters['category_id'])) {
+            $query->whereHas('product', function ($q) use ($filters) {
+                $q->where('category_id', $filters['category_id']);
             });
         }
 
-        // 4. Sorting logic
-        switch ($request->get('sort')) {
+        // Brand filter.
+        if (!empty($filters['brand_id'])) {
+            $query->whereHas('product', function ($q) use ($filters) {
+                $q->where('brand_id', $filters['brand_id']);
+            });
+        }
+
+        // Sorting.
+        $sort = $filters['sort'] ?? null;
+
+        switch ($sort) {
             case 'cheapest':
-                $query->orderByRaw('COALESCE(sale_price, price) ASC');
+                $now = now()->toDateTimeString();
+
+                $query->orderByRaw(
+                    'CASE
+                        WHEN shop_products.sale_price > 0
+                            AND (shop_products.sale_start IS NULL OR shop_products.sale_start <= ?)
+                            AND (shop_products.sale_end IS NULL OR shop_products.sale_end >= ?)
+                        THEN shop_products.sale_price
+                        ELSE shop_products.price
+                    END ASC',
+                    [$now, $now]
+                );
                 break;
+
             case 'expensive':
-                $query->orderByRaw('COALESCE(sale_price, price) DESC');
+                $now = now()->toDateTimeString();
+
+                $query->orderByRaw(
+                    'CASE
+                        WHEN shop_products.sale_price > 0
+                            AND (shop_products.sale_start IS NULL OR shop_products.sale_start <= ?)
+                            AND (shop_products.sale_end IS NULL OR shop_products.sale_end >= ?)
+                        THEN shop_products.sale_price
+                        ELSE shop_products.price
+                    END DESC',
+                    [$now, $now]
+                );
                 break;
+
+            case 'nearest':
+                if ($hasCoordinates) {
+                    $query->orderBy('distance');
+                } else {
+                    $query->latest('shop_products.id');
+                }
+                break;
+
+            case 'latest':
+                $query->latest('shop_products.id');
+                break;
+
             default:
-                $query->latest('id');
+                if ($hasCoordinates) {
+                    $query->orderBy('distance');
+                } else {
+                    $query->latest('shop_products.id');
+                }
                 break;
         }
 
-        $products = $query->paginate($request->get('per_page', 20));
+        $products = $query->paginate($perPage);
 
-        // Append the effective_price accessor to every item
+        // Append effective price to each marketplace item.
         $products->getCollection()->each(function ($item) {
             $item->append('effective_price');
         });
 
         return response()->json([
             'success' => true,
-            'data'    => $products,
-        ]);
+            'data' => $products,
+        ], 200);
     }
 }

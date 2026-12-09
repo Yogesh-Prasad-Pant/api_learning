@@ -15,6 +15,10 @@ class StorefrontController extends Controller
      */
     public function show(Request $request, string $slug): JsonResponse
     {
+        $filters = $request->validate([
+                'search' => 'sometimes|nullable|string|max:100',
+                'category_id' => 'sometimes|nullable|integer|exists:categories,id',
+            ]);
         // 1. Fetch active shop profile using exact model attributes
         $shop = Shop::where('slug', $slug)->where('status', 'active')
                                           ->whereHas('owner', function ($ownerQuery) {
@@ -61,25 +65,41 @@ class StorefrontController extends Controller
         ->where('is_available', true)
         ->where('stock', '>', 0);
 
-        // 3. Search within this shop by product name or SKU
-        if ($request->filled('search')) {
-            $search = $request->search;
-            $query->whereHas('product', function ($q) use ($search) {
-                $q->where('name', 'like', "%{$search}%")
-                  ->orWhere('sku', 'like', "%{$search}%");
+        // 3. Search within this shop by product name or shop-specific SKU
+        if (!empty($filters['search'])) {
+            $search = $filters['search'];
+
+            $query->where(function ($query) use ($search) {
+                $query->whereHas('product', function ($productQuery) use ($search) {
+                    $productQuery->where('name', 'like', "%{$search}%");
+                })
+                ->orWhere('shop_products.shop_sku', 'like', "%{$search}%");
             });
         }
 
         // 4. Filter by category
-        if ($request->filled('category_id')) {
-            $categoryId = $request->category_id;
-            $query->whereHas('product', fn($q) => $q->where('category_id', $categoryId));
+        if (!empty($filters['category_id'])) {
+            $categoryId = $filters['category_id'];
+
+            $query->whereHas('product', function ($productQuery) use ($categoryId) {
+                $productQuery->where('category_id', $categoryId);
+            });
         }
 
         // 5. Featured / On Sale products
+        $now = now()->toDateTimeString();
         $saleProducts = (clone $query)
             ->whereNotNull('sale_price')
             ->where('sale_price', '>', 0)
+            ->where(function ($q) use ($now) {
+                $q->whereNull('sale_start')
+                    ->orWhere('sale_start', '<=', $now);
+            })
+            ->where(function ($q) use ($now) {
+                $q->whereNull('sale_end')
+                    ->orWhere('sale_end', '>=', $now);
+            })
+            ->latest('shop_products.id')
             ->take(6)
             ->get()
             ->each(fn($sp) => $sp->append('effective_price'));
@@ -87,6 +107,46 @@ class StorefrontController extends Controller
         // 6. Paginated shop inventory
         $products = $query->latest('id')->paginate(16);
         $products->getCollection()->each(fn($sp) => $sp->append('effective_price'));
+        // Add public image URLs to the shop
+        $shop->logo_url = $shop->logo
+            ? asset('storage/' . $shop->logo)
+            : null;
+
+        $shop->cover_image_url = $shop->cover_image
+            ? asset('storage/' . $shop->cover_image)
+            : null;
+
+        // Add public image URLs to products and their relationships
+        $addImageUrls = function ($shopProducts) {
+            $shopProducts->each(function ($shopProduct) {
+                $product = $shopProduct->product;
+                $shopProduct->local_image_url = $shopProduct->local_image
+                    ? asset('storage/' . $shopProduct->local_image)
+                    : null;
+                if (!$product) {
+                    return;
+                }
+
+                $product->catalog_image_url = $product->catalog_image
+                    ? asset('storage/' . $product->catalog_image)
+                    : null;
+
+                if ($product->brand) {
+                    $product->brand->logo_url = $product->brand->logo
+                        ? asset('storage/' . $product->brand->logo)
+                        : null;
+                }
+
+                $product->images->each(function ($image) {
+                    $image->image_url = $image->image_path
+                        ? asset('storage/' . $image->image_path)
+                        : null;
+                });
+            });
+        };
+
+        $addImageUrls($saleProducts);
+        $addImageUrls($products->getCollection());
 
         return response()->json([
             'success' => true,
@@ -94,8 +154,8 @@ class StorefrontController extends Controller
             'data'    => [
                 'branding' => [
                     'theme_color' => $shop->theme_color ?? '#4A90E2',
-                    'logo'        => $shop->logo,
-                    'cover_image' => $shop->cover_image,
+                    'logo'        => $shop->logo_url,
+                    'cover_image' => $shop->cover_image_url,
                 ],
                 'shop'          => $shop,
                 'sale_products' => $saleProducts,
