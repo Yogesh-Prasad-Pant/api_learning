@@ -55,6 +55,14 @@ class OrderService
                     ]);
                 }
 
+                $shop = $shops->get($shopId);
+
+                if (! $shop->canAcceptOrders()) {
+                    throw ValidationException::withMessages([
+                        'shop' => ["{$shop->shop_name} is currently not accepting orders."],
+                    ]);
+                }
+
                 $subtotal = 0;
                 $totalCommissionAmount = 0;
                 $orderItemsData = [];
@@ -128,7 +136,7 @@ class OrderService
                     'commission_amount' => $totalCommissionAmount,
                     'vendor_earning'    => $vendorEarning,
                     'status'            => 'pending',
-                    'payment_status'    => $validatedData['payment_method'] === 'cod' ? 'unpaid' : 'paid',
+                    'payment_status'    => 'unpaid',
                     'payment_method'    => $validatedData['payment_method'],
                     'customer_name'     => $validatedData['customer_name'],
                     'customer_phone'    => $validatedData['customer_phone'],

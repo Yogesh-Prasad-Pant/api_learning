@@ -98,7 +98,6 @@ class CategoryController extends Controller
     public function update(Request $request, Category $category)
     {
         $validated = $this->validateCategory($request, $category->id);
-
         $media = $this->handleMediaUploads($request, $validated, $category);
         try {
             $category->fill($validated);

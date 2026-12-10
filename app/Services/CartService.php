@@ -96,9 +96,6 @@ class CartService
         } else {
             $existingItem = $query->whereNull('attributes')->first();
         }
-
-        $existingItem = $query->first();
-
         $currentQty = $existingItem ? $existingItem->quantity : 0;
         $totalQty = $currentQty + $quantity;
 
