@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\Str;
 use Illuminate\Http\JsonResponse;
 use App\Models\Shop;
 use App\Models\Order;
-
+use Illuminate\Validation\ValidationException;
 
 
 class ShopController extends Controller
@@ -38,7 +38,20 @@ class ShopController extends Controller
             'opening_hours' => 'nullable|array',
             'logo'           => 'nullable|image|mimes:jpeg,png,jpg,webp|max:2048',
             'cover_image'    => 'nullable|image|mimes:jpeg,png,jpg,webp|max:4096',
+            'accepted_payment_methods' => 'sometimes|required|array|min:1',
+            'accepted_payment_methods.*' => 'required|string|distinct|in:cod,khalti,esewa,not_supported',
         ]);
+        $methods = $validatedData['accepted_payment_methods'] ?? [];
+        if (
+            in_array('not_supported', $methods, true)
+            && count($methods) > 1
+        ) {
+            throw ValidationException::withMessages([
+                'accepted_payment_methods' => [
+                    'not_supported cannot be combined with other payment methods.',
+                ],
+            ]);
+        }
          if ($request->hasFile('logo')) {
             $validatedData['logo'] = $request->file('logo')->store('shops/logos', 'public');
         }
@@ -98,8 +111,21 @@ class ShopController extends Controller
             'social_links'     => 'nullable|array',
             'meta_title'       => 'nullable|string|max:255',
             'meta_description' => 'nullable|string',
+            'accepted_payment_methods' => 'sometimes|required|array|min:1',
+            'accepted_payment_methods.*' => 'required|string|distinct|in:cod,khalti,esewa,not_supported',
         ]);
-
+        $methods = $validatedData['accepted_payment_methods'] ?? [];
+        if (
+            in_array('not_supported', $methods, true)
+            && count($methods) > 1
+        ) {
+            throw ValidationException::withMessages([
+                'accepted_payment_methods' => [
+                    'not_supported cannot be combined with other payment methods.',
+                ],
+            ]);
+        }
+        
         if (isset($validatedData['shop_name']) && $validatedData['shop_name'] !== $shop->shop_name) {
             $slug = Str::slug($validatedData['shop_name']);
             $originalSlug = $slug;

@@ -13,6 +13,7 @@ class Shop extends Model
         'admin_id', 
         'slug', 
         'shop_name', 
+        'accepted_payment_methods',
         'logo', 
         'cover_image',
         'theme_color', 
@@ -37,6 +38,7 @@ class Shop extends Model
                         'balance' => 'float',
                         'total_earnings' => 'float',
                         'total_withdrawn' => 'float',
+                        'accepted_payment_methods' => 'array',
                         'is_featured' => 'boolean',
                         'is_open' => 'boolean',
                         'rating' => 'float',
@@ -99,6 +101,15 @@ class Shop extends Model
     public function orders()
     {
         return $this->hasMany(Order::class);
+    }
+    public function supportedPaymentMethods(): array
+    {
+        return $this->accepted_payment_methods ?? ['not_supported'];
+    }
+
+    public function acceptsPaymentMethod(string $method): bool
+    {
+        return in_array($method, $this->supportedPaymentMethods(), true);
     }
     //
 }
