@@ -7,6 +7,7 @@ use App\Services\CheckoutPreparationService;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
 use App\Models\Checkout;
+use App\Services\OrderService;
 
 class CheckoutController extends Controller
 {
@@ -49,6 +50,62 @@ class CheckoutController extends Controller
             'data' => $checkout,
         ]);
     }
+    public function reserveGroup(Request $request, int $checkoutId, int $groupId, CheckoutReservationService $reservationService): JsonResponse {
+        $checkout = Checkout::query()
+            ->where('user_id', $request->user()->id)
+            ->findOrFail($checkoutId);
+
+        $checkout->groups()->findOrFail($groupId);
+
+        $group = $reservationService->reserve(
+            $request->user(),
+            $groupId
+        );
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Stock reserved successfully.',
+            'data' => $group,
+        ]);
+    }
+    public function releaseGroup(Request $request, int $checkoutId, int $groupId, CheckoutReservationService $reservationService): JsonResponse {
+        $checkout = Checkout::query()
+            ->where('user_id', $request->user()->id)
+            ->findOrFail($checkoutId);
+
+        $checkout->groups()->findOrFail($groupId);
+
+        $group = $reservationService->release(
+            $request->user(),
+            $groupId
+        );
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Checkout group reservation released.',
+            'data' => $group,
+        ]);
+    }
+    public function placeGroup(Request $request, int $checkoutId, int $groupId, OrderService $orderService): JsonResponse {
+        $checkout = Checkout::query()
+            ->where('user_id', $request->user()->id)
+            ->findOrFail($checkoutId);
+
+        $checkout->groups()->findOrFail($groupId);
+
+        $orders = $orderService->placeCheckoutGroup(
+            $request->user(),
+            $checkoutId,
+            $groupId
+        );
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Checkout group orders placed successfully.',
+            'data' => $orders,
+        ], 201);
+    }
+
 
 
 }

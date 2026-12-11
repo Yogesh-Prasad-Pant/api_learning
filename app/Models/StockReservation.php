@@ -7,17 +7,22 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class StockReservation extends Model
 {
-    protected $guarded = ['id'];
+    protected $fillable = [
+        'checkout_group_id',
+        'shop_product_id',
+        'quantity',
+        'status',
+        'expires_at',
+        'released_at',
+        'converted_at',
+    ];
 
-    protected function casts(): array
-    {
-        return [
-            'quantity' => 'integer',
-            'expires_at' => 'datetime',
-            'released_at' => 'datetime',
-            'converted_at' => 'datetime',
-        ];
-    }
+    protected $casts = [
+        'quantity' => 'integer',
+        'expires_at' => 'datetime',
+        'released_at' => 'datetime',
+        'converted_at' => 'datetime',
+    ];
 
     public function checkoutGroup(): BelongsTo
     {

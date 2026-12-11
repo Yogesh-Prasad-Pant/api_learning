@@ -56,12 +56,14 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/preview', [CheckoutController::class, 'preview']);
         Route::post('/prepare', [CheckoutController::class, 'prepare']);
         Route::post('/', [CheckoutController::class, 'store']);
+        Route::post('/{checkoutId}/groups/{groupId}/reserve', [CheckoutController::class, 'reserveGroup'])->whereNumber('checkoutId')->whereNumber('groupId');
+        Route::post('/{checkoutId}/groups/{groupId}/release', [CheckoutController::class, 'releaseGroup'])->whereNumber('checkoutId')->whereNumber('groupId');
+        Route::post('/{checkoutId}/groups/{groupId}/place', [CheckoutController::class, 'placeGroup'])->whereNumber('checkoutId')->whereNumber('groupId');
         Route::get('/{checkoutId}', [CheckoutController::class, 'show'])->whereNumber('checkoutId');
     });
 
     Route::prefix('orders')->group(function () {
         Route::get('/', [CustomerOrderController::class, 'index']);
-        Route::post('/', [CustomerOrderController::class, 'store']);
         Route::get('/{id}', [CustomerOrderController::class, 'show']);
         Route::post('/{id}/cancel', [CustomerOrderController::class, 'requestCancel']);
         Route::post('/{id}/confirm-received', [CustomerOrderController::class, 'confirmReceived']);
