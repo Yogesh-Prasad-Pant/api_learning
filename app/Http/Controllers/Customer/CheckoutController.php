@@ -41,7 +41,12 @@ class CheckoutController extends Controller
     public function show( Request $request, int $checkoutId): JsonResponse {
         $checkout = Checkout::query()
             ->where('user_id', $request->user()->id)
-            ->with(['groups.items'])
+            ->with([
+                'groups' => function ($query) {
+                    $query->whereNotIn('status', ['cancelled', 'expired']);
+                },
+                'groups.items',
+            ])
             ->findOrFail($checkoutId);
 
         return response()->json([

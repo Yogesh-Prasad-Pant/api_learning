@@ -448,34 +448,61 @@ class OrderService
                 'completed_at' => $now,
             ]);
 
-            // Mark the main checkout completed only when all its groups are completed.
-            $remainingGroups = $checkout->groups()
+            // Collect every original cart item linked to this checkout,
+            // including items in groups that will be cancelled or have expired.
+            $allCartItemIds = $checkout->groups()
+                ->with('items:id,checkout_group_id,cart_item_id')
+                ->get()
+                ->flatMap(fn ($checkoutGroup) => $checkoutGroup->items->pluck('cart_item_id'))
+                ->filter()
+                ->unique();
+
+            // Cancel all other unfinished groups after this group succeeds.
+            $otherGroups = $checkout->groups()
                 ->where('id', '!=', $group->id)
-                ->whereNotIn('status', ['completed', 'cancelled', 'expired'])
-                ->exists();
+                ->whereIn('status', ['pending', 'reserved'])
+                ->lockForUpdate()
+                ->get();
 
-            if (!$remainingGroups) {
-                $checkout->update([
-                    'status' => 'completed',
-                    'completed_at' => $now,
-                ]);
+            $otherGroupIds = $otherGroups->pluck('id');
+
+            if ($otherGroupIds->isNotEmpty()) {
+                // Release active reservations belonging to the other groups.
+                StockReservation::query()
+                    ->whereIn('checkout_group_id', $otherGroupIds)
+                    ->where('status', 'active')
+                    ->update([
+                        'status' => 'released',
+                        'released_at' => $now,
+                        'updated_at' => $now,
+                    ]);
+
+                // Keep the group records, but mark them cancelled.
+                CheckoutGroup::query()
+                    ->whereIn('id', $otherGroupIds)
+                    ->update([
+                        'status' => 'cancelled',
+                        'cancelled_at' => $now,
+                        'updated_at' => $now,
+                    ]);
             }
 
-            // Delete only cart rows referenced by this checkout group.
-            $cartItemIds = $items->pluck('cart_item_id')->filter()->unique();
+            // One successfully placed group completes the main checkout.
+            $checkout->update([
+                'status' => 'completed',
+                'completed_at' => $now,
+            ]);
 
-            if ($cartItemIds->isNotEmpty()) {
-                $cart = Cart::query()
-                    ->where('user_id', $user->id)
-                    ->first();
+            // Remove all original cart rows belonging to this checkout.
+            $cart = Cart::query()
+                ->where('user_id', $user->id)
+                ->first();
 
-                if ($cart) {
-                    $cart->items()
-                        ->whereIn('id', $cartItemIds)
-                        ->delete();
-                }
+            if ($cart && $allCartItemIds->isNotEmpty()) {
+                $cart->items()
+                    ->whereIn('id', $allCartItemIds)
+                    ->delete();
             }
-
             return [
                 'orders' => Order::query()
                     ->whereIn('id', collect($createdOrders)->pluck('id'))
