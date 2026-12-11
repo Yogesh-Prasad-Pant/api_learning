@@ -15,6 +15,7 @@ class Order extends Model
         'shop_id', 
         'user_id',
         'order_number',
+        'checkout_group_id',
 
         'subtotal', 
         'shipping_cost',
@@ -98,6 +99,10 @@ class Order extends Model
     public function orderItems()
     {
         return $this->hasMany(OrderItem::class);
+    }
+    public function checkoutGroup()
+    {
+        return $this->belongsTo(CheckoutGroup::class);
     }
 
     /* -------------------------------------------------------------------------- */

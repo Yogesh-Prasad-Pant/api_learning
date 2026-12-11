@@ -41,8 +41,7 @@ class ShopProduct extends Pivot
      * Boot logic to automatically update 'last_stock_update' 
      * whenever price or stock is changed by the shopkeeper.
      */
-    protected static function boot()
-    {
+    protected static function boot(){
         parent::boot();
 
         static::updating(function ($pivot) {
@@ -51,27 +50,20 @@ class ShopProduct extends Pivot
             }
         });
     }
-
-    public function shop()
-    {
+    public function shop(){
         return $this->belongsTo(Shop::class);
     }
-    public function product()
-    {
+    public function product(){
         return $this->belongsTo(Product::class);
     }
-    public function cartItems()
-    {
+    public function cartItems(){
         return $this->hasMany(CartItem::class);
     }
-    public function orderItems(): HasMany
-    {
+    public function orderItems(): HasMany{
         return $this->hasMany(OrderItem::class);
     }
-
     // 3. Add helper for effective price calculation:
-    public function getEffectivePriceAttribute(): float
-    {
+    public function getEffectivePriceAttribute(): float{
         if ($this->sale_price && $this->sale_price > 0) {
             $now = now();
             $startValid = !$this->sale_start || $now->gte($this->sale_start);
@@ -83,6 +75,9 @@ class ShopProduct extends Pivot
         }
 
         return (float) $this->price;
+    }
+    public function stockReservations(): HasMany{
+        return $this->hasMany(StockReservation::class);
     }
     //
 }

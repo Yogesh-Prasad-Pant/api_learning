@@ -11,7 +11,8 @@ use App\Http\Controllers\Customer\StorefrontController;
 use App\Http\Controllers\Customer\DashboardController as CustomerDashboardController;
 use App\Http\Controllers\Customer\BrandController;
 use App\Http\Controllers\Admin\CategoryController;
-
+use App\Http\Controllers\Customer\CheckoutController;
+           
 // Public Customer Routes
 Route::get('/categories', [CategoryController::class, 'getCategories']);
 Route::get('/brands', [BrandController::class, 'index']);
@@ -48,6 +49,14 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::patch('/default/{customerAddress}', [CustomerAddressController::class, 'setDefault']);
         Route::delete('/{customerAddress}', [CustomerAddressController::class, 'destroy']);
         Route::get('/show/{customerAddress}', [CustomerAddressController::class, 'show']);
+    });
+
+    
+    Route::prefix('checkout')->group(function () {
+        Route::get('/preview', [CheckoutController::class, 'preview']);
+        Route::post('/prepare', [CheckoutController::class, 'prepare']);
+        Route::post('/', [CheckoutController::class, 'store']);
+        Route::get('/{checkoutId}', [CheckoutController::class, 'show'])->whereNumber('checkoutId');
     });
 
     Route::prefix('orders')->group(function () {
