@@ -12,6 +12,8 @@ return new class extends Migration {
             $table->id();
             $table->foreignId('payment_id')->constrained()->cascadeOnDelete();
             $table->foreignId('order_id')->constrained()->restrictOnDelete();
+            $table->foreignId('order_item_id')->nullable()->constrained()->nullOnDelete();
+            $table->string('responsibility')->nullable();
             $table->decimal('amount', 15, 2);
             $table->timestamps();
 

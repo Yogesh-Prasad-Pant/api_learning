@@ -10,6 +10,7 @@ use App\Http\Controllers\Admin\ShopController;
 use App\Http\Controllers\Admin\CategoryRequestController;
 use App\Http\Controllers\Admin\OrderController as AdminOrderController;
 use App\Http\Controllers\Admin\PayoutRequestController;
+use App\Http\Controllers\Admin\FulfillmentController;
 
 // Public Admin/Vendor Routes
 Route::middleware('throttle:5,1')->group(function () {
@@ -63,11 +64,10 @@ Route::middleware(['auth:admin', 'vendor.active_for_writes'])->group(function ()
             Route::prefix('orders')->group(function () {
                 Route::get('/', [AdminOrderController::class, 'index']);
                 Route::get('/{id}', [AdminOrderController::class, 'show']);
-                Route::patch('/{id}/status', [AdminOrderController::class, 'updateStatus']);
-
-                Route::post('/{id}/approve-cancellation', [AdminOrderController::class, 'approveCancellation']);
-                Route::post('/{id}/reject-cancellation', [AdminOrderController::class, 'rejectCancellation']);
-                Route::post('/{id}/process-return', [AdminOrderController::class, 'processReturn']);
+                Route::post('/{id}/fulfillment/decisions', [FulfillmentController::class, 'submitDecisions']);
+                Route::patch('/{id}/fulfillment/status', [FulfillmentController::class, 'updateStage']);
+                Route::post('/{id}/items/{itemId}/cancellation-request', [FulfillmentController::class, 'requestCancellation']);
+                Route::post('/{id}/returns/{returnId}/shop-response', [FulfillmentController::class, 'shopRespondToReturn',]);
             });
         });
 

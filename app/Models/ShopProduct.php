@@ -79,5 +79,9 @@ class ShopProduct extends Pivot
     public function stockReservations(): HasMany{
         return $this->hasMany(StockReservation::class);
     }
+    public function stockAdjustments()
+    {
+        return $this->hasMany(StockAdjustment::class);
+    }
     //
 }

@@ -19,6 +19,8 @@ class PaymentRefund extends Model
         'requested_at',
         'processed_at',
         'completed_at',
+        'order_item_id',
+        'responsibility',
     ];
 
     protected $casts = [

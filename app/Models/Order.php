@@ -60,6 +60,10 @@ class Order extends Model
         'delivery_type',
         'courier_name',
         'courier_waybill_id',
+
+        'fulfillment_status',
+        'fulfillment_completed_at',
+        'cod_collectible_amount',
     ];
 
     protected $casts = [
@@ -71,11 +75,13 @@ class Order extends Model
         'commission_rate'   => 'decimal:2',
         'commission_amount' => 'decimal:2',
         'vendor_earning'    => 'decimal:2',
+        'cod_collectible_amount' => 'decimal:2',
         'is_credited'       => 'boolean',
         'shipping_address'  => 'array',
         'billing_address'   => 'array',
         
         // DateTime Casts
+        'fulfillment_completed_at' => 'datetime',
         'delivered_at'         => 'datetime',
         'cancelled_at'         => 'datetime',
         'returned_at'          => 'datetime',
@@ -118,6 +124,15 @@ class Order extends Model
                 $order->order_number = static::generateUniqueOrderNumber();
             }
         });
+        static::creating(function ($order) {
+            if ($order->cod_collectible_amount === null) {
+                $order->cod_collectible_amount = $order->total_price;
+            }
+
+            if (empty($order->fulfillment_status)) {
+                $order->fulfillment_status = 'pending';
+            }
+        });
     }
 
     protected static function generateUniqueOrderNumber(): string
@@ -151,5 +166,14 @@ class Order extends Model
     public function canBeReturned(): bool
     {
         return $this->status === 'delivered' && $this->return_status === 'none';
+    }
+        public function delivery()
+    {
+        return $this->hasOne(Delivery::class);
+    }
+
+    public function returns()
+    {
+        return $this->hasMany(OrderReturn::class);
     }
 }

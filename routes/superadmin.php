@@ -8,6 +8,8 @@ use App\Http\Controllers\Admin\CategoryRequestController;
 use App\Http\Controllers\Admin\CategoryController;
 use App\Http\Controllers\Admin\ProductController;
 use App\Http\Controllers\Admin\BrandController;
+use App\Http\Controllers\Admin\FulfillmentController;
+use App\Http\Controllers\Admin\DeliveryController;
 
 Route::middleware(['auth:admin', 'super_admin'])->group(function () {
     Route::get('/super/dashboard', [AdminDashboardController::class, 'superIndex']);
@@ -50,5 +52,18 @@ Route::middleware(['auth:admin', 'super_admin'])->group(function () {
         Route::match(['put', 'post'], '/{brand}', [BrandController::class, 'update']);
         Route::delete('/{brand}', [BrandController::class, 'destroy']);
     });
-   
+    Route::prefix('deliveries')->group(function () {
+        Route::get('/', [DeliveryController::class, 'index']);
+        Route::get('/{id}', [DeliveryController::class, 'show']);
+        Route::patch('/{id}/status', [DeliveryController::class, 'updateStatus']);
+        Route::post('/{id}/verify-otp', [DeliveryController::class, 'verifyOtp']);
+        Route::post('/{id}/failed-attempt', [DeliveryController::class, 'failedAttempt']);
+        Route::post('/{id}/regenerate-otp', [DeliveryController::class, 'regenerateOtp']);
+    });
+    Route::post('/orders/{id}/items/{itemId}/cancellation-decision', [FulfillmentController::class, 'decideCancellation']);
+    Route::prefix('returns')->group(function () {
+        Route::post('/{returnId}/decision', [FulfillmentController::class, 'platformDecideReturn']);
+        Route::post('/{returnId}/collected', [FulfillmentController::class, 'markReturnCollected']);
+        Route::post('/{returnId}/inspection', [FulfillmentController::class, 'inspectReturn']);
+    });
 });

@@ -204,9 +204,7 @@ class CheckoutGroupPaymentService
             ->where('status', 'initiating')
             ->update([
                 'status' => 'reconciliation_required',
-                'raw_response' => json_encode([
-                    'initiation_error' => $message,
-                ]),
+                'raw_response' => ['initiation_error' => $message,],
                 'updated_at' => now(),
             ]);
     }

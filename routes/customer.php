@@ -12,6 +12,7 @@ use App\Http\Controllers\Customer\DashboardController as CustomerDashboardContro
 use App\Http\Controllers\Customer\BrandController;
 use App\Http\Controllers\Admin\CategoryController;
 use App\Http\Controllers\Customer\CheckoutController;
+use App\Http\Controllers\Customer\OrderReturnController;
            
 // Public Customer Routes
 Route::get('/categories', [CategoryController::class, 'getCategories']);
@@ -65,10 +66,12 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::prefix('orders')->group(function () {
         Route::get('/', [CustomerOrderController::class, 'index']);
         Route::get('/{id}', [CustomerOrderController::class, 'show']);
-        Route::post('/{id}/cancel', [CustomerOrderController::class, 'requestCancel']);
-        Route::post('/{id}/confirm-received', [CustomerOrderController::class, 'confirmReceived']);
-        Route::post('/{id}/return', [CustomerOrderController::class, 'requestReturn']);
+        Route::post('/{id}/quantity-decisions', [CustomerOrderController::class, 'resolveQuantityDecisions',]);
+        Route::post('/{orderId}/returns', [OrderReturnController::class, 'store',]);
+        Route::get('/returns', [OrderReturnController::class, 'index']);
+        Route::get('/returns/{id}', [OrderReturnController::class, 'show']);
     });
+    
 });
 
 // Cart Routes
