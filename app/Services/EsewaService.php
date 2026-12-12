@@ -13,9 +13,13 @@ class EsewaService
         $merchant = config('services.esewa.merchant_code');
 
         $signedFields = 'total_amount,transaction_uuid,product_code';
+
+        $signatureMessage =
+            "total_amount={$amount},transaction_uuid={$payment->transaction_code},product_code={$merchant}";
+
         $signature = base64_encode(hash_hmac(
             'sha256',
-            "total_amount={$amount},transaction_uuid={$payment->transaction_code},product_code={$merchant}",
+            $signatureMessage,
             config('services.esewa.secret_key'),
             true
         ));
@@ -38,7 +42,10 @@ class EsewaService
 
     public function verifyResponseSignature(array $data): bool
     {
-        if (empty($data['signature']) || empty($data['signed_field_names'])) {
+        if (
+            empty($data['signature']) ||
+            empty($data['signed_field_names'])
+        ) {
             return false;
         }
 
@@ -46,7 +53,10 @@ class EsewaService
         $parts = [];
 
         foreach ($fields as $field) {
-            if (!array_key_exists($field, $data)) {
+            if (
+                $field === 'signature' ||
+                !array_key_exists($field, $data)
+            ) {
                 return false;
             }
 
@@ -63,20 +73,22 @@ class EsewaService
         return hash_equals($expected, $data['signature']);
     }
 
-    public function verifyTransaction(string $transactionUuid, float $amount): array
-    {
+    public function verifyTransaction(
+        string $transactionUuid,
+        float $amount
+    ): array {
         try {
-            $response = Http::timeout(20)->get(
-                rtrim(config('services.esewa.base_url'), '/') . '/api/epay/transaction/status/',
-                [
+            $response = Http::acceptJson()
+                ->timeout(20)
+                ->get(config('services.esewa.status_url'), [
                     'product_code' => config('services.esewa.merchant_code'),
                     'total_amount' => number_format($amount, 2, '.', ''),
                     'transaction_uuid' => $transactionUuid,
-                ]
-            );
+                ]);
 
             if (!$response->successful()) {
                 Log::error('eSewa status verification failed', [
+                    'http_status' => $response->status(),
                     'response' => $response->body(),
                 ]);
 
@@ -91,5 +103,17 @@ class EsewaService
 
             return [];
         }
+    }
+
+    public function amountMatches($gatewayAmount, float $expectedAmount): bool
+    {
+        if (!is_numeric(str_replace(',', '', (string) $gatewayAmount))) {
+            return false;
+        }
+
+        return round(
+            (float) str_replace(',', '', (string) $gatewayAmount),
+            2
+        ) === round($expectedAmount, 2);
     }
 }

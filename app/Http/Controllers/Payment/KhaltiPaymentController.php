@@ -7,6 +7,7 @@ use App\Models\Payment;
 use App\Services\CheckoutGroupPaymentService;
 use App\Services\KhaltiService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 
 class KhaltiPaymentController extends Controller
 {
@@ -25,15 +26,18 @@ class KhaltiPaymentController extends Controller
             'khalti'
         );
 
-        if ($payment->gateway_reference) {
-            return response()->json([
-                'success' => true,
+        try {
+            $result = $khalti->initiate($payment);
+        } catch (\Throwable $e) {
+            Log::error('Khalti payment initiation exception', [
                 'payment_id' => $payment->id,
-                'pidx' => $payment->gateway_reference,
+                'message' => $e->getMessage(),
             ]);
-        }
 
-        $result = $khalti->initiate($payment);
+            return response()->json([
+                'message' => 'Unable to initiate Khalti payment.',
+            ], 502);
+        }
 
         if (empty($result['pidx']) || empty($result['payment_url'])) {
             return response()->json([
@@ -62,28 +66,37 @@ class KhaltiPaymentController extends Controller
         $pidx = $request->query('pidx');
 
         if (!$pidx) {
-            return response()->json(['message' => 'Missing Khalti payment reference.'], 400);
+            return response()->json([
+                'message' => 'Missing Khalti payment reference.',
+            ], 400);
         }
 
-        $payment = Payment::where('gateway_reference', $pidx)
+        $payment = Payment::query()
+            ->where('gateway_reference', $pidx)
             ->where('payment_method', 'khalti')
             ->first();
 
         if (!$payment) {
-            return response()->json(['message' => 'Payment record not found.'], 404);
+            return response()->json([
+                'message' => 'Payment record not found.',
+            ], 404);
         }
 
         $verified = $khalti->lookup($pidx);
 
         if (
             ($verified['status'] ?? '') !== 'Completed' ||
+            ($verified['pidx'] ?? null) !== $pidx ||
             (int) ($verified['total_amount'] ?? 0) !==
-                (int) round((float) $payment->amount * 100) ||
-            ($verified['pidx'] ?? null) !== $pidx
+                (int) round((float) $payment->amount * 100)
         ) {
-            return response()->json(['message' => 'Khalti payment verification failed.'], 422);
+            return response()->json([
+                'message' => 'Khalti payment verification failed.',
+            ], 422);
         }
 
+        // Keep pidx as the stable gateway reference so repeated callbacks
+        // can still locate the same payment attempt.
         $completed = $paymentService->completePayment(
             $payment->id,
             $pidx,
@@ -93,7 +106,7 @@ class KhaltiPaymentController extends Controller
         if (!$completed) {
             return response()->json([
                 'success' => false,
-                'message' => 'Payment received but requires reconciliation because the reservation is no longer valid.',
+                'message' => 'Payment was received but requires reconciliation. The order has not been automatically confirmed.',
             ], 409);
         }
 

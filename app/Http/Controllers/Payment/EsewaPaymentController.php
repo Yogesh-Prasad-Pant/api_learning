@@ -41,26 +41,68 @@ class EsewaPaymentController extends Controller
         $encoded = $request->query('data');
 
         if (!$encoded) {
-            return response()->json(['message' => 'Missing eSewa response.'], 400);
+            return response()->json([
+                'message' => 'Missing eSewa payment response.',
+            ], 400);
         }
 
         $decoded = base64_decode($encoded, true);
-        $data = $decoded ? json_decode($decoded, true) : null;
 
-        if (!is_array($data) || !$esewa->verifyResponseSignature($data)) {
-            return response()->json(['message' => 'Invalid eSewa response signature.'], 422);
+        if ($decoded === false) {
+            return response()->json([
+                'message' => 'Invalid eSewa response encoding.',
+            ], 422);
         }
 
-        $uuid = $data['transaction_uuid'] ?? null;
+        $data = json_decode($decoded, true);
 
-        $payment = Payment::where('transaction_code', $uuid)
+        if (!is_array($data)) {
+            return response()->json([
+                'message' => 'Invalid eSewa response data.',
+            ], 422);
+        }
+
+        if (!$esewa->verifyResponseSignature($data)) {
+            return response()->json([
+                'message' => 'Invalid eSewa response signature.',
+            ], 422);
+        }
+
+        if (
+            strtoupper($data['status'] ?? '') !== 'COMPLETE' ||
+            ($data['product_code'] ?? null) !== config('services.esewa.merchant_code')
+        ) {
+            return response()->json([
+                'message' => 'eSewa has not confirmed a successful payment.',
+            ], 422);
+        }
+
+        $transactionUuid = $data['transaction_uuid'] ?? null;
+
+        if (!$transactionUuid) {
+            return response()->json([
+                'message' => 'Missing eSewa transaction reference.',
+            ], 422);
+        }
+
+        $payment = Payment::query()
+            ->where('transaction_code', $transactionUuid)
             ->where('payment_method', 'esewa')
             ->first();
 
         if (!$payment) {
-            return response()->json(['message' => 'Payment record not found.'], 404);
+            return response()->json([
+                'message' => 'Payment record not found.',
+            ], 404);
         }
 
+        if (!$esewa->amountMatches($data['total_amount'] ?? null, (float) $payment->amount)) {
+            return response()->json([
+                'message' => 'Payment amount does not match the checkout amount.',
+            ], 422);
+        }
+
+        // Always verify the transaction directly with eSewa.
         $verified = $esewa->verifyTransaction(
             $payment->transaction_code,
             (float) $payment->amount
@@ -68,29 +110,44 @@ class EsewaPaymentController extends Controller
 
         if (
             strtoupper($verified['status'] ?? '') !== 'COMPLETE' ||
-            round((float) ($verified['total_amount'] ?? 0), 2) !==
-                round((float) $payment->amount, 2) ||
-            ($verified['transaction_uuid'] ?? null) !== $payment->transaction_code
+            ($verified['product_code'] ?? null) !== config('services.esewa.merchant_code') ||
+            ($verified['transaction_uuid'] ?? null) !== $payment->transaction_code ||
+            !$esewa->amountMatches(
+                $verified['total_amount'] ?? null,
+                (float) $payment->amount
+            )
         ) {
-            return response()->json(['message' => 'Payment verification failed.'], 422);
+            Log::warning('eSewa transaction could not be verified', [
+                'payment_id' => $payment->id,
+                'verification_response' => $verified,
+            ]);
+
+            return response()->json([
+                'message' => 'Payment could not be verified. The order has not been confirmed.',
+            ], 422);
         }
 
-        $reference = (string) (
-            $verified['ref_id'] ??
-            $verified['transaction_code'] ??
-            $payment->transaction_code
-        );
+        $gatewayReference = (string) ($verified['ref_id'] ?? '');
+
+        if ($gatewayReference === '') {
+            return response()->json([
+                'message' => 'eSewa did not return a transaction reference.',
+            ], 422);
+        }
 
         $completed = $paymentService->completePayment(
             $payment->id,
-            $reference,
-            ['callback' => $data, 'verification' => $verified]
+            $gatewayReference,
+            [
+                'callback' => $data,
+                'verification' => $verified,
+            ]
         );
 
         if (!$completed) {
             return response()->json([
                 'success' => false,
-                'message' => 'Payment received but requires reconciliation because the reservation is no longer valid.',
+                'message' => 'Payment was received but requires reconciliation. The order has not been automatically confirmed.',
             ], 409);
         }
 
@@ -103,11 +160,15 @@ class EsewaPaymentController extends Controller
 
     public function failure(Request $request)
     {
-        Log::warning('eSewa payment cancelled or failed', $request->query());
+        // Do not assume that a redirect to the failure URL proves
+        // the gateway transaction failed. The customer may retry.
+        Log::info('Customer returned from eSewa failure URL', [
+            'query' => $request->query(),
+        ]);
 
         return response()->json([
             'success' => false,
-            'message' => 'Payment was not completed. You may retry while your reservation is active.',
+            'message' => 'Payment was not confirmed. You may retry while your reservation remains active.',
         ]);
     }
 }

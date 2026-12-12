@@ -34,12 +34,25 @@ return [
             'channel' => env('SLACK_BOT_USER_DEFAULT_CHANNEL'),
         ],
     ],
+
     'esewa' => [
         'merchant_code' => env('ESEWA_MERCHANT_CODE', 'EPAYTEST'),
-        'secret_key'    => env('ESEWA_SECRET_KEY', '8gBm/:&EnhH.1/q'),
-        'base_url'      => env('ESEWA_BASE_URL', 'https://rc-epay.esewa.com.np'),
-        'success_url'   => env('ESEWA_SUCCESS_URL'),
-        'failure_url'   => env('ESEWA_FAILURE_URL'),
+        'secret_key' => env('ESEWA_SECRET_KEY', '8gBm/:&EnhH.1/q'),
+        'base_url' => env('ESEWA_BASE_URL', 'https://rc-epay.esewa.com.np'),
+        'status_url' => env(
+            'ESEWA_STATUS_URL',
+            'https://rc.esewa.com.np/api/epay/transaction/status/'
+        ),
+        'success_url' => env('ESEWA_SUCCESS_URL'),
+        'failure_url' => env('ESEWA_FAILURE_URL'),
     ],
+
+    'khalti' => [
+        'secret_key' => env('KHALTI_SECRET_KEY'),
+        'base_url' => env('KHALTI_BASE_URL', 'https://dev.khalti.com/api/v2'),
+        'return_url' => env('KHALTI_RETURN_URL'),
+        'website_url' => env('KHALTI_WEBSITE_URL'),
+    ],
+
 
 ];

@@ -2,13 +2,17 @@
 
 namespace App\Services;
 
+use App\Models\Checkout;
 use App\Models\CheckoutGroup;
 use App\Models\Order;
 use App\Models\Payment;
 use App\Models\PaymentAllocation;
 use App\Models\ShopProduct;
 use App\Models\StockReservation;
+use App\Notifications\AdminNewOrderNotification;
+use App\Notifications\OrderPlacedNotification;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class CheckoutGroupPaymentService
@@ -16,10 +20,27 @@ class CheckoutGroupPaymentService
     public function createPayment($user, int $groupId, string $method): Payment
     {
         return DB::transaction(function () use ($user, $groupId, $method) {
-            $group = CheckoutGroup::query()
+            $groupReference = CheckoutGroup::query()
+                ->whereKey($groupId)
                 ->whereHas('checkout', fn ($q) => $q->where('user_id', $user->id))
+                ->firstOrFail();
+
+            $checkout = Checkout::query()
+                ->whereKey($groupReference->checkout_id)
                 ->lockForUpdate()
-                ->findOrFail($groupId);
+                ->firstOrFail();
+
+            $group = CheckoutGroup::query()
+                ->whereKey($groupId)
+                ->where('checkout_id', $checkout->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if (!in_array($method, ['esewa', 'khalti'], true)) {
+                throw ValidationException::withMessages([
+                    'payment_method' => ['Unsupported online payment method.'],
+                ]);
+            }
 
             if ($group->payment_method !== $method) {
                 throw ValidationException::withMessages([
@@ -39,33 +60,46 @@ class CheckoutGroupPaymentService
                 ]);
             }
 
-            if ($group->orders()->doesntExist()) {
+            $orders = Order::query()
+                ->where('checkout_group_id', $group->id)
+                ->orderBy('id')
+                ->get();
+
+            if ($orders->isEmpty()) {
                 throw ValidationException::withMessages([
                     'orders' => ['No orders were found for this checkout group.'],
                 ]);
             }
 
-            if ($group->orders()->where('payment_status', 'paid')->exists()) {
+            if ($orders->contains(fn ($order) => $order->payment_status === 'paid')) {
                 throw ValidationException::withMessages([
                     'payment' => ['This checkout group has already been paid.'],
                 ]);
             }
 
-            $existing = Payment::query()
+            $amount = round((float) $orders->sum('total_price'), 2);
+
+            if ($amount <= 0) {
+                throw ValidationException::withMessages([
+                    'payment' => ['The payment amount is invalid.'],
+                ]);
+            }
+
+            // Every new initiation is a separate payment attempt.
+            // A late success from an older attempt will require reconciliation.
+            Payment::query()
                 ->where('checkout_group_id', $group->id)
                 ->where('status', 'pending')
-                ->latest()
-                ->first();
-
-            if ($existing) {
-                return $existing;
-            }
+                ->update([
+                    'status' => 'superseded',
+                    'updated_at' => now(),
+                ]);
 
             return Payment::create([
                 'checkout_group_id' => $group->id,
                 'payment_method' => $method,
-                'transaction_code' => strtoupper($method) . '-' . (string) \Illuminate\Support\Str::uuid(),
-                'amount' => $group->total_amount,
+                'transaction_code' => strtoupper($method) . '-' . Str::uuid(),
+                'amount' => $amount,
                 'status' => 'pending',
             ]);
         }, 3);
@@ -76,26 +110,57 @@ class CheckoutGroupPaymentService
         string $gatewayReference,
         array $gatewayResponse
     ): bool {
-        return DB::transaction(function () use (
+        $paymentReference = Payment::query()->findOrFail($paymentId);
+
+        $result = DB::transaction(function () use (
             $paymentId,
+            $paymentReference,
             $gatewayReference,
             $gatewayResponse
         ) {
-            $payment = Payment::query()
+            // Lock order follows CheckoutReservationService:
+            // checkout -> group -> payment -> reservations -> products.
+            $groupReference = CheckoutGroup::query()
+                ->findOrFail($paymentReference->checkout_group_id);
+
+            $checkout = Checkout::query()
+                ->whereKey($groupReference->checkout_id)
                 ->lockForUpdate()
-                ->findOrFail($paymentId);
+                ->firstOrFail();
+
+            $group = CheckoutGroup::query()
+                ->whereKey($groupReference->id)
+                ->where('checkout_id', $checkout->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $payment = Payment::query()
+                ->whereKey($paymentId)
+                ->where('checkout_group_id', $group->id)
+                ->lockForUpdate()
+                ->firstOrFail();
 
             if ($payment->status === 'successful') {
-                return true;
+                return [
+                    'completed' => true,
+                    'notify' => false,
+                    'order_ids' => [],
+                ];
             }
 
             if ($payment->status !== 'pending') {
-                return false;
-            }
+                $payment->update([
+                    'status' => 'reconciliation_required',
+                    'gateway_reference' => $gatewayReference,
+                    'raw_response' => $gatewayResponse,
+                ]);
 
-            $group = CheckoutGroup::query()
-                ->lockForUpdate()
-                ->findOrFail($payment->checkout_group_id);
+                return [
+                    'completed' => false,
+                    'notify' => false,
+                    'order_ids' => [],
+                ];
+            }
 
             if (
                 $group->status !== 'pending_payment' ||
@@ -108,7 +173,11 @@ class CheckoutGroupPaymentService
                     'raw_response' => $gatewayResponse,
                 ]);
 
-                return false;
+                return [
+                    'completed' => false,
+                    'notify' => false,
+                    'order_ids' => [],
+                ];
             }
 
             $orders = Order::query()
@@ -117,14 +186,24 @@ class CheckoutGroupPaymentService
                 ->lockForUpdate()
                 ->get();
 
-            if ($orders->isEmpty()) {
+            if (
+                $orders->isEmpty() ||
+                $orders->contains(fn ($order) =>
+                    $order->payment_status !== 'unpaid' ||
+                    $order->status !== 'pending'
+                )
+            ) {
                 $payment->update([
                     'status' => 'reconciliation_required',
                     'gateway_reference' => $gatewayReference,
                     'raw_response' => $gatewayResponse,
                 ]);
 
-                return false;
+                return [
+                    'completed' => false,
+                    'notify' => false,
+                    'order_ids' => [],
+                ];
             }
 
             $orderTotal = round((float) $orders->sum('total_price'), 2);
@@ -137,21 +216,25 @@ class CheckoutGroupPaymentService
                     'raw_response' => $gatewayResponse,
                 ]);
 
-                return false;
+                return [
+                    'completed' => false,
+                    'notify' => false,
+                    'order_ids' => [],
+                ];
             }
 
             $reservations = StockReservation::query()
                 ->where('checkout_group_id', $group->id)
-                ->where('status', 'active')
                 ->orderBy('shop_product_id')
                 ->lockForUpdate()
                 ->get();
 
             if (
                 $reservations->isEmpty() ||
-                $reservations->contains(
-                    fn ($reservation) => !$reservation->expires_at ||
-                        $reservation->expires_at->lte(now())
+                $reservations->contains(fn ($reservation) =>
+                    $reservation->status !== 'active' ||
+                    !$reservation->expires_at ||
+                    $reservation->expires_at->lte(now())
                 )
             ) {
                 $payment->update([
@@ -160,37 +243,86 @@ class CheckoutGroupPaymentService
                     'raw_response' => $gatewayResponse,
                 ]);
 
-                return false;
+                return [
+                    'completed' => false,
+                    'notify' => false,
+                    'order_ids' => [],
+                ];
             }
 
-            $required = $reservations
+            $reservedQuantities = $reservations
                 ->groupBy('shop_product_id')
                 ->map(fn ($rows) => (int) $rows->sum('quantity'));
 
+            $orderedQuantities = $orders
+                ->flatMap(fn ($order) => $order->orderItems)
+                ->groupBy('shop_product_id')
+                ->map(fn ($rows) => (int) $rows->sum('quantity'));
+
+            if (
+                $orderedQuantities->contains(fn ($quantity, $id) =>
+                    !$id || (int) ($reservedQuantities[$id] ?? 0) !== $quantity
+                ) ||
+                $reservedQuantities->count() !== $orderedQuantities->count()
+            ) {
+                $payment->update([
+                    'status' => 'reconciliation_required',
+                    'gateway_reference' => $gatewayReference,
+                    'raw_response' => $gatewayResponse,
+                ]);
+
+                return [
+                    'completed' => false,
+                    'notify' => false,
+                    'order_ids' => [],
+                ];
+            }
+
+            $productIds = $reservedQuantities->keys()->sort()->values();
+
             $products = ShopProduct::query()
-                ->whereIn('id', $required->keys())
+                ->whereIn('id', $productIds)
                 ->orderBy('id')
                 ->lockForUpdate()
                 ->get()
                 ->keyBy('id');
 
-            foreach ($required as $productId => $quantity) {
+            if ($products->count() !== $productIds->count()) {
+                $payment->update([
+                    'status' => 'reconciliation_required',
+                    'gateway_reference' => $gatewayReference,
+                    'raw_response' => $gatewayResponse,
+                ]);
+
+                return [
+                    'completed' => false,
+                    'notify' => false,
+                    'order_ids' => [],
+                ];
+            }
+
+            foreach ($reservedQuantities as $productId => $quantity) {
                 $product = $products->get($productId);
 
-                if (!$product || $product->stock < $quantity) {
+                if (!$product || (int) $product->stock < $quantity) {
                     $payment->update([
                         'status' => 'reconciliation_required',
                         'gateway_reference' => $gatewayReference,
                         'raw_response' => $gatewayResponse,
                     ]);
 
-                    return false;
+                    return [
+                        'completed' => false,
+                        'notify' => false,
+                        'order_ids' => [],
+                    ];
                 }
             }
 
-            foreach ($required as $productId => $quantity) {
+            // Deduct each reserved quantity exactly once.
+            foreach ($reservedQuantities as $productId => $quantity) {
                 $product = $products->get($productId);
-                $newStock = $product->stock - $quantity;
+                $newStock = (int) $product->stock - $quantity;
 
                 $product->update([
                     'stock' => $newStock,
@@ -209,9 +341,10 @@ class CheckoutGroupPaymentService
                     ]
                 );
 
+                // Payment confirmation does not start shop fulfilment.
                 $order->update([
                     'payment_status' => 'paid',
-                    'status' => 'processing',
+                    'status' => 'pending',
                     'transaction_id' => $gatewayReference,
                 ]);
             }
@@ -234,20 +367,44 @@ class CheckoutGroupPaymentService
                 'completed_at' => now(),
             ]);
 
-            $checkout = $group->checkout;
-
             $statuses = $checkout->groups()->pluck('status');
 
             if ($statuses->every(fn ($status) => $status === 'completed')) {
                 $checkout->update([
                     'status' => 'completed',
-                    'completed_at' => now(),
+                    'completed_at' => $checkout->completed_at ?? now(),
                 ]);
             } elseif ($statuses->contains('completed')) {
-                $checkout->update(['status' => 'partially_completed']);
+                $checkout->update([
+                    'status' => 'partially_completed',
+                ]);
             }
 
-            return true;
+            return [
+                'completed' => true,
+                'notify' => true,
+                'order_ids' => $orders->pluck('id')->all(),
+            ];
         }, 3);
+
+        // Send order notifications only after the database transaction commits.
+        if ($result['completed'] && $result['notify']) {
+            $orders = Order::query()
+                ->whereIn('id', $result['order_ids'])
+                ->with(['user', 'shop.owner', 'orderItems'])
+                ->get();
+
+            foreach ($orders as $order) {
+                $order->user?->notify(new OrderPlacedNotification($order));
+
+                if ($order->shop?->owner) {
+                    $order->shop->owner->notify(
+                        new AdminNewOrderNotification($order)
+                    );
+                }
+            }
+        }
+
+        return $result['completed'];
     }
 }
