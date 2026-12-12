@@ -293,6 +293,12 @@ class CheckoutReservationService
                 ->orderBy('id')
                 ->lockForUpdate()
                 ->get();
+                
+                if ($groups->contains(fn ($group) => $group->status === 'pending_payment')) {
+                    throw ValidationException::withMessages([
+                        'checkout' => [   'This checkout contains an order awaiting online payment. Its reservation cannot be manually released.',],
+                    ]);
+                }
 
             foreach ($groups as $group) {
                 // Never release a group whose order placement is complete.
@@ -335,12 +341,13 @@ class CheckoutReservationService
     /**
      * Mark expired reservation records and their groups as expired.
      */
+    
     public function expireDue(): void
     {
         $now = now();
 
         $dueGroups = CheckoutGroup::query()
-            ->where('status', 'reserved')
+            ->whereIn('status', ['reserved', 'pending_payment'])
             ->whereNotNull('expires_at')
             ->where('expires_at', '<=', $now)
             ->orderBy('checkout_id')
@@ -365,49 +372,60 @@ class CheckoutReservationService
                     ->lockForUpdate()
                     ->first();
 
-                // Another request may already have completed or extended it.
                 if (
                     !$group ||
-                    $group->status !== 'reserved' ||
+                    !in_array($group->status, ['reserved', 'pending_payment'], true) ||
                     !$group->expires_at ||
                     $group->expires_at->gt($now)
                 ) {
                     return;
                 }
 
-                $reservationIds = $group->stockReservations()
+                // Expire every active reservation belonging to this group.
+                $group->stockReservations()
                     ->where('status', 'active')
-                    ->where('expires_at', '<=', $now)
                     ->lockForUpdate()
-                    ->pluck('id');
-
-                if ($reservationIds->isNotEmpty()) {
-                    StockReservation::query()
-                        ->whereIn('id', $reservationIds)
-                        ->where('status', 'active')
-                        ->update([
+                    ->get()
+                    ->each(function ($reservation) use ($now) {
+                        $reservation->update([
                             'status' => 'expired',
                             'released_at' => $now,
-                            'updated_at' => $now,
                         ]);
-                }
+                    });
 
+                // Preserve any orders already created for this group.
+                // Payment reconciliation will be handled in Workflow 4.
                 $group->update([
                     'status' => 'expired',
                 ]);
+                
+                // Recalculate checkout status without affecting other groups.
+                $statuses = $checkout->groups()->pluck('status');
 
-                // Return the checkout to draft only when every group has expired.
-                if (
-                    $checkout->status === 'reserved' &&
-                    !$checkout->groups()
-                        ->where('status', '!=', 'expired')
-                        ->exists()
-                ) {
+                if ($statuses->every(fn ($status) => $status === 'completed')) {
+                    $checkout->update([
+                        'status' => 'completed',
+                        'completed_at' => $checkout->completed_at ?? $now,
+                    ]);
+                } elseif ($statuses->contains('completed')) {
+                    $checkout->update([
+                        'status' => 'partially_completed',
+                    ]);
+                } elseif ($statuses->contains(fn ($status) =>
+                    in_array($status, ['reserved', 'pending_payment'], true)
+                )) {
+                    $checkout->update([
+                        'status' => 'reserved',
+                    ]);
+                } elseif ($statuses->every(fn ($status) =>
+                    in_array($status, ['expired', 'cancelled'], true)
+                )) {
                     $checkout->update([
                         'status' => 'draft',
                     ]);
                 }
-            }, 3);
+                            }, 3);
         }
     }
+
 }

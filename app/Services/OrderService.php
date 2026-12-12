@@ -199,6 +199,7 @@ class OrderService
 
         return $createdOrders;
     }
+    
     public function placeCheckoutGroup($user, int $checkoutId, int $groupId): array
     {
         $result = DB::transaction(function () use ($user, $checkoutId, $groupId) {
@@ -212,19 +213,18 @@ class OrderService
                 ->lockForUpdate()
                 ->findOrFail($groupId);
 
-            // Make repeated requests safe: never create duplicate orders.
-            if ($group->status === 'completed') {
+            // Idempotency: do not create duplicate orders.
+            if (in_array($group->status, ['completed', 'pending_payment'], true)) {
                 return [
-                    'orders' => $group->orders()->with(['orderItems', 'shop.owner'])->get(),
+                    'orders' => $group->orders()
+                        ->with(['orderItems', 'shop.owner'])
+                        ->get(),
                     'created' => false,
+                    'notify' => false,
                 ];
             }
 
-            if (
-                $group->status !== 'reserved' ||
-                !$group->expires_at ||
-                $group->expires_at->lte(now())
-            ) {
+            if ($group->status !== 'reserved' || !$group->expires_at || $group->expires_at->lte(now())) {
                 throw ValidationException::withMessages([
                     'checkout_group' => [
                         'This checkout group has no active reservation or its reservation has expired.',
@@ -233,10 +233,7 @@ class OrderService
             }
 
             $items = $group->items()
-                ->with([
-                    'shopProduct.product.category',
-                    'shopProduct.shop.owner',
-                ])
+                ->with(['shopProduct.product.category', 'shopProduct.shop.owner'])
                 ->orderBy('shop_product_id')
                 ->get();
 
@@ -246,12 +243,10 @@ class OrderService
                 ]);
             }
 
-            // Aggregate quantities in case the same shop product appears more than once.
             $requiredQuantities = $items
                 ->groupBy('shop_product_id')
                 ->map(fn ($rows) => (int) $rows->sum('quantity'));
 
-            // Lock inventory rows in a consistent order.
             $shopProducts = ShopProduct::query()
                 ->with(['product.category', 'shop.owner'])
                 ->whereIn('id', $requiredQuantities->keys())
@@ -268,7 +263,6 @@ class OrderService
 
             $now = now();
 
-            // Lock and verify this group's active reservations.
             $reservations = StockReservation::query()
                 ->where('checkout_group_id', $group->id)
                 ->lockForUpdate()
@@ -290,7 +284,6 @@ class OrderService
                 }
             }
 
-            // Ensure the total active reservations have not exceeded physical stock.
             $allActiveReservations = StockReservation::query()
                 ->whereIn('shop_product_id', $requiredQuantities->keys())
                 ->where('status', 'active')
@@ -302,24 +295,12 @@ class OrderService
             foreach ($requiredQuantities as $productId => $quantity) {
                 $shopProduct = $shopProducts->get($productId);
 
-                if (
-                    !$shopProduct ||
-                    !$shopProduct->product ||
-                    !$shopProduct->shop ||
-                    !$shopProduct->is_available ||
-                    $shopProduct->stock < (int) ($allActiveReservations[$productId] ?? 0)
-                ) {
+                if (!$shopProduct || !$shopProduct->product || !$shopProduct->shop || !$shopProduct->is_available || $shopProduct->stock < (int) ($allActiveReservations[$productId] ?? 0)) {
                     throw ValidationException::withMessages([
                         'stock' => ['Reserved stock is no longer available.'],
                     ]);
                 }
-
-                $shop = $shopProduct->shop;
-
-                if (
-                    !$shop->canAcceptOrders() ||
-                    !$shop->acceptsPaymentMethod($group->payment_method)
-                ) {
+                if ( !$shopProduct->shop->canAcceptOrders() || !$shopProduct->shop->acceptsPaymentMethod($group->payment_method)) {
                     throw ValidationException::withMessages([
                         'shop' => [
                             'A shop in this checkout group can no longer accept this order.',
@@ -328,14 +309,11 @@ class OrderService
                 }
             }
 
-            // Revalidate the saved checkout price against the current product price.
+            // Revalidate prices before creating orders.
             foreach ($items as $item) {
                 $shopProduct = $shopProducts->get($item->shop_product_id);
 
-                if (
-                    round((float) $item->unit_price, 2) !==
-                    round((float) $shopProduct->effective_price, 2)
-                ) {
+                if (round((float) $item->unit_price, 2) !== round((float) $shopProduct->effective_price, 2)) {
                     throw ValidationException::withMessages([
                         'price' => [
                             'A product price has changed. Please prepare checkout again.',
@@ -345,8 +323,7 @@ class OrderService
             }
 
             $createdOrders = [];
-
-            // One order per shop, even when several shops share this payment group.
+            // Create one independent order for each shop.
             $itemsByShop = $items->groupBy(
                 fn ($item) => $shopProducts->get($item->shop_product_id)->shop_id
             );
@@ -367,9 +344,9 @@ class OrderService
                     $commissionAmount += ($lineTotal * $commissionRate) / 100;
                 }
 
-                $shippingCost = 0;
-                $discountAmount = 0;
-                $totalPrice = $subtotal + $shippingCost - $discountAmount;
+                $deliveryCharge = 0.00;
+                $discountAmount = 0.00;
+                $totalPrice = $subtotal + $deliveryCharge - $discountAmount;
 
                 $effectiveCommissionRate = $totalPrice > 0
                     ? ($commissionAmount / $totalPrice) * 100
@@ -379,20 +356,16 @@ class OrderService
                     'checkout_group_id' => $group->id,
                     'shop_id' => $shopId,
                     'user_id' => $user->id,
-
                     'subtotal' => $subtotal,
-                    'shipping_cost' => $shippingCost,
+                    'delivery_charge' => $deliveryCharge,
                     'discount_amount' => $discountAmount,
                     'total_price' => $totalPrice,
-
                     'commission_rate' => $effectiveCommissionRate,
                     'commission_amount' => $commissionAmount,
                     'vendor_earning' => $totalPrice - $commissionAmount,
-
                     'status' => 'pending',
                     'payment_status' => 'unpaid',
                     'payment_method' => $group->payment_method,
-
                     'customer_name' => $checkout->customer_name,
                     'customer_phone' => $checkout->customer_phone,
                     'shipping_address' => $checkout->shipping_address,
@@ -409,12 +382,14 @@ class OrderService
                         'shop_product_id' => $shopProduct->id,
                         'product_name' => $shopProduct->product->name,
                         'quantity' => $item->quantity,
+                        'accepted_quantity' => 0,
+                        'rejected_quantity' => 0,
+                        'status' => 'pending',
                         'unit_price' => $item->unit_price,
                         'total_item_price' => $item->line_total,
                         'attributes' => $item->attributes,
                     ]);
 
-                    // Preserve SKU snapshots as the existing OrderService does.
                     $orderItem->shop_sku = $shopProduct->shop_sku;
                     $orderItem->global_sku = $shopProduct->product->sku;
                     $orderItem->save();
@@ -423,97 +398,92 @@ class OrderService
                 $createdOrders[] = $order;
             }
 
-            // Deduct each reserved product quantity exactly once.
-            foreach ($requiredQuantities as $productId => $quantity) {
-                $shopProduct = $shopProducts->get($productId);
-                $newStock = $shopProduct->stock - $quantity;
+            $isCod = $group->payment_method === 'cod';
 
-                $shopProduct->update([
-                    'stock' => $newStock,
-                    'is_available' => $newStock > 0,
-                ]);
-            }
+            if ($isCod) {
+                // COD is confirmed immediately: deduct stock and convert reservations.
+                foreach ($requiredQuantities as $productId => $quantity) {
+                    $shopProduct = $shopProducts->get($productId);
+                    $newStock = $shopProduct->stock - $quantity;
 
-            // Convert this group's reservations; they must no longer count as active.
-            StockReservation::query()
-                ->where('checkout_group_id', $group->id)
-                ->where('status', 'active')
-                ->update([
-                    'status' => 'converted',
-                    'converted_at' => $now,
-                ]);
+                    $shopProduct->update([
+                        'stock' => $newStock,
+                        'is_available' => $newStock > 0,
+                    ]);
+                }
 
-            $group->update([
-                'status' => 'completed',
-                'completed_at' => $now,
-            ]);
-
-            // Collect every original cart item linked to this checkout,
-            // including items in groups that will be cancelled or have expired.
-            $allCartItemIds = $checkout->groups()
-                ->with('items:id,checkout_group_id,cart_item_id')
-                ->get()
-                ->flatMap(fn ($checkoutGroup) => $checkoutGroup->items->pluck('cart_item_id'))
-                ->filter()
-                ->unique();
-
-            // Cancel all other unfinished groups after this group succeeds.
-            $otherGroups = $checkout->groups()
-                ->where('id', '!=', $group->id)
-                ->whereIn('status', ['pending', 'reserved'])
-                ->lockForUpdate()
-                ->get();
-
-            $otherGroupIds = $otherGroups->pluck('id');
-
-            if ($otherGroupIds->isNotEmpty()) {
-                // Release active reservations belonging to the other groups.
                 StockReservation::query()
-                    ->whereIn('checkout_group_id', $otherGroupIds)
+                    ->where('checkout_group_id', $group->id)
                     ->where('status', 'active')
                     ->update([
-                        'status' => 'released',
-                        'released_at' => $now,
-                        'updated_at' => $now,
+                        'status' => 'converted',
+                        'converted_at' => $now,
                     ]);
 
-                // Keep the group records, but mark them cancelled.
-                CheckoutGroup::query()
-                    ->whereIn('id', $otherGroupIds)
-                    ->update([
-                        'status' => 'cancelled',
-                        'cancelled_at' => $now,
-                        'updated_at' => $now,
-                    ]);
+                $group->update([
+                    'status' => 'completed',
+                    'completed_at' => $now,
+                ]);
+            } else {
+                // Online orders remain unpaid and reserved until gateway verification.
+                $group->update([
+                    'status' => 'pending_payment',
+                ]);
+            }
+                        // Recalculate the overall checkout status.
+            $groupStatuses = $checkout->groups()->pluck('status');
+
+            if ($groupStatuses->every(fn ($status) => $status === 'completed')) {
+                $checkout->update([
+                    'status' => 'completed',
+                    'completed_at' => $checkout->completed_at ?? now(),
+                ]);
+            } elseif ($groupStatuses->contains('completed')) {
+                $checkout->update([
+                    'status' => 'partially_completed',
+                ]);
+            } elseif ($groupStatuses->contains(fn ($status) =>
+                in_array($status, ['reserved', 'pending_payment'], true)
+            )) {
+                $checkout->update([
+                    'status' => 'reserved',
+                ]);
+            } elseif ($groupStatuses->every(fn ($status) =>
+                in_array($status, ['expired', 'cancelled'], true)
+            )) {
+                $checkout->update([
+                    'status' => 'draft',
+                ]);
             }
 
-            // One successfully placed group completes the main checkout.
-            $checkout->update([
-                'status' => 'completed',
-                'completed_at' => $now,
-            ]);
+            // Remove only cart items belonging to this payment group.
+            $cartItemIds = $items->pluck('cart_item_id')->filter()->unique();
 
-            // Remove all original cart rows belonging to this checkout.
-            $cart = Cart::query()
-                ->where('user_id', $user->id)
-                ->first();
+            if ($cartItemIds->isNotEmpty()) {
+                $cart = Cart::query()
+                    ->where('user_id', $user->id)
+                    ->first();
 
-            if ($cart && $allCartItemIds->isNotEmpty()) {
-                $cart->items()
-                    ->whereIn('id', $allCartItemIds)
-                    ->delete();
+                if ($cart) {
+                    $cart->items()
+                        ->whereIn('id', $cartItemIds)
+                        ->delete();
+                }
             }
+
             return [
                 'orders' => Order::query()
                     ->whereIn('id', collect($createdOrders)->pluck('id'))
                     ->with(['orderItems', 'shop.owner'])
                     ->get(),
                 'created' => true,
+                'notify' => $isCod,
             ];
         }, 3);
 
-        // Notifications are sent only after the transaction commits.
-        if ($result['created']) {
+        // Notify only after the transaction commits.
+        // Online orders are notified after successful payment verification.
+        if ($result['created'] && $result['notify']) {
             foreach ($result['orders'] as $order) {
                 $user->notify(new OrderPlacedNotification($order));
 
@@ -527,6 +497,7 @@ class OrderService
 
         return $result['orders']->all();
     }
+
     /**
      * Cancel an existing order if unpaid (if order in cod mode) and restore inventory stock.
      */

@@ -279,13 +279,23 @@ class CheckoutPreparationService
                 'status' => 'draft',
             ]);
 
-            foreach ($prepared['groups'] as $group) { 
+            foreach ($prepared['groups'] as $group) {
+
+                // Calculate the group subtotal from the item snapshots.
+                $groupSubtotal = collect($group['shops'])
+                    ->sum(function ($shop) {
+                        return collect($shop['items'])
+                            ->sum(fn ($item) => (float) $item['line_total']);
+                    });
+
+                $groupSubtotal = round($groupSubtotal, 2);
+
                 $checkoutGroup = $checkout->groups()->create([
                     'payment_method' => $group['payment_method'],
-                    'subtotal' => $group['subtotal'],
+                    'subtotal' => $groupSubtotal,
                     'shipping_cost' => 0,
                     'discount_amount' => 0,
-                    'total_amount' => $group['subtotal'],
+                    'total_amount' => $groupSubtotal,
                     'status' => 'pending',
                 ]);
 

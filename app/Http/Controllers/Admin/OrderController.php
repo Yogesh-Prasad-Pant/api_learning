@@ -19,7 +19,7 @@ class OrderController extends Controller
 {
     public function index(Request $request): AnonymousResourceCollection
     {
-        $orders = Order::forShop()
+        $orders = $this->vendorManageableOrders()
             ->with(['user:id,name,email', 'orderItems'])
             ->when($request->filled('status'), fn($q) => $q->where('status', $request->status))
             ->when($request->filled('cancel_status'), fn($q) => $q->where('cancel_status', $request->cancel_status))
@@ -31,7 +31,7 @@ class OrderController extends Controller
 
     public function show(string|int $id): OrderResource
     {
-        $order = Order::forShop()
+        $order = $this->vendorManageableOrders()
             ->with(['user:id,name,email,phone', 'orderItems', 'shop:id,shop_name'])
             ->findOrFail($id);
 
@@ -51,7 +51,7 @@ class OrderController extends Controller
             'courier_waybill_id' => 'nullable|string|max:255',
         ]);
 
-        $order = Order::forShop()->with(['orderItems', 'shop'])->findOrFail($id);
+        $order = $this->vendorManageableOrders()->with(['orderItems', 'shop'])->findOrFail($id);
 
         $this->authorize('update', $order);
 
@@ -99,7 +99,7 @@ class OrderController extends Controller
     }
     public function approveCancellation(Request $request, string|int $id): JsonResponse
     {
-        $order = Order::forShop()->with('orderItems')->findOrFail($id);
+        $order = $this->vendorManageableOrders()->with('orderItems')->findOrFail($id);
 
         $this->authorize('update', $order);
 
@@ -145,7 +145,7 @@ class OrderController extends Controller
             'admin_note' => 'required|string|max:500', // Reason for rejecting cancellation
         ]);
 
-        $order = Order::forShop()->findOrFail($id);
+        $order = $this->vendorManageableOrders()->findOrFail($id);
 
         $this->authorize('update', $order);
 
@@ -173,7 +173,7 @@ class OrderController extends Controller
         ]);
 
         // Scoped to the vendor's shop + authorization
-        $order = Order::forShop()->with('orderItems')->findOrFail($id);
+        $order = $this->vendorManageableOrders()->with('orderItems')->findOrFail($id);
 
         $this->authorize('update', $order);
 
@@ -218,5 +218,25 @@ class OrderController extends Controller
                 Product::where('id', $item->product_id)->increment('stock', $item->quantity);
             }
         }
+    }
+    private function vendorManageableOrders()
+    {
+        $query = Order::forShop();
+
+        $admin = auth('admin')->user();
+
+        // Super admins can inspect all orders, including payment-pending orders.
+        if ($admin && $admin->isSuperAdmin()) {
+            return $query;
+        }
+
+        // Vendors can access legacy orders and orders whose payment group
+        // has been successfully completed.
+        return $query->where(function ($q) {
+            $q->whereNull('checkout_group_id')
+                ->orWhereHas('checkoutGroup', function ($groupQuery) {
+                    $groupQuery->where('status', 'completed');
+                });
+        });
     }
 }

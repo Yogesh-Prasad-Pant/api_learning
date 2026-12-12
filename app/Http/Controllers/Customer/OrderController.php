@@ -50,7 +50,6 @@ class OrderController extends Controller
             'data'    => $orders,
         ], 201);
     }
-
     public function index(Request $request): JsonResponse
     {
         $orders = Order::with(['shop:id,shop_name,logo', 'orderItems'])
@@ -63,7 +62,6 @@ class OrderController extends Controller
             'data'    => $orders,
         ]);
     }
-
     public function show(Request $request, int $id): JsonResponse
     {
         $order = Order::with(['shop:id,shop_name,logo', 'orderItems'])

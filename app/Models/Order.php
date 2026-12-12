@@ -19,6 +19,7 @@ class Order extends Model
 
         'subtotal', 
         'shipping_cost',
+        'delivery_charge',
         'discount_amount',
         'total_price',
         'commission_rate',
@@ -64,6 +65,7 @@ class Order extends Model
     protected $casts = [
         'subtotal'          => 'decimal:2',
         'shipping_cost'     => 'decimal:2',
+        'delivery_charge' => 'decimal:2',
         'discount_amount'   => 'decimal:2',
         'total_price'       => 'decimal:2',
         'commission_rate'   => 'decimal:2',
