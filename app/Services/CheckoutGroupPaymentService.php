@@ -14,9 +14,11 @@ use App\Notifications\OrderPlacedNotification;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Illuminate\Support\Facades\Log;
 
 class CheckoutGroupPaymentService
 {
+
     public function createPayment($user, int $groupId, string $method): Payment
     {
         return DB::transaction(function () use ($user, $groupId, $method) {
@@ -48,15 +50,13 @@ class CheckoutGroupPaymentService
                 ]);
             }
 
-            if ($group->status !== 'pending_payment') {
+            if (
+                $group->status !== 'pending_payment' ||
+                !$group->expires_at ||
+                $group->expires_at->lte(now())
+            ) {
                 throw ValidationException::withMessages([
-                    'checkout_group' => ['This checkout group is not awaiting payment.'],
-                ]);
-            }
-
-            if (!$group->expires_at || $group->expires_at->lte(now())) {
-                throw ValidationException::withMessages([
-                    'reservation' => ['The stock reservation has expired.'],
+                    'checkout_group' => ['This checkout group is not awaiting payment or its reservation has expired.'],
                 ]);
             }
 
@@ -85,15 +85,42 @@ class CheckoutGroupPaymentService
                 ]);
             }
 
-            // Every new initiation is a separate payment attempt.
-            // A late success from an older attempt will require reconciliation.
-            Payment::query()
+            $latestPayment = Payment::query()
                 ->where('checkout_group_id', $group->id)
-                ->where('status', 'pending')
-                ->update([
-                    'status' => 'superseded',
-                    'updated_at' => now(),
-                ]);
+                ->orderByDesc('id')
+                ->lockForUpdate()
+                ->first();
+
+            if ($latestPayment) {
+                if ($latestPayment->status === 'successful') {
+                    throw ValidationException::withMessages([
+                        'payment' => ['This checkout group has already been paid.'],
+                    ]);
+                }
+
+                if (in_array($latestPayment->status, [
+                    'pending',
+                    'initiating',
+                ], true)) {
+                    return $latestPayment;
+                }
+
+                if ($latestPayment->status === 'reconciliation_required') {
+                    throw ValidationException::withMessages([
+                        'payment' => ['The previous payment attempt requires reconciliation before another attempt can be started.'],
+                    ]);
+                }
+
+                if (!in_array($latestPayment->status, [
+                    'failed',
+                    'expired',
+                    'superseded',
+                ], true)) {
+                    throw ValidationException::withMessages([
+                        'payment' => ['The previous payment attempt must be reviewed before retrying.'],
+                    ]);
+                }
+            }
 
             return Payment::create([
                 'checkout_group_id' => $group->id,
@@ -103,6 +130,100 @@ class CheckoutGroupPaymentService
                 'status' => 'pending',
             ]);
         }, 3);
+    }
+    public function prepareKhaltiInitiation(int $paymentId): array
+    {
+        return DB::transaction(function () use ($paymentId) {
+            $payment = Payment::query()
+                ->whereKey($paymentId)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($payment->payment_method !== 'khalti') {
+                throw ValidationException::withMessages([
+                    'payment' => ['This is not a Khalti payment.'],
+                ]);
+            }
+
+            if (
+                $payment->status === 'pending' &&
+                !empty($payment->raw_response['payment_url']) &&
+                !empty($payment->gateway_reference)
+            ) {
+                return [
+                    'state' => 'ready',
+                    'payment_url' => $payment->raw_response['payment_url'],
+                    'pidx' => $payment->gateway_reference,
+                ];
+            }
+
+            if ($payment->status === 'initiating') {
+                return ['state' => 'in_progress'];
+            }
+
+            if ($payment->status !== 'pending') {
+                return ['state' => 'blocked'];
+            }
+
+            $payment->update([
+                'status' => 'initiating',
+            ]);
+
+            return ['state' => 'initiate'];
+        }, 3);
+    }
+
+    public function storeKhaltiInitiation(int $paymentId, array $gatewayResponse): void {
+        DB::transaction(function () use ($paymentId, $gatewayResponse) {
+            $payment = Payment::query()
+                ->whereKey($paymentId)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if (
+                $payment->status !== 'initiating' ||
+                empty($gatewayResponse['pidx']) ||
+                empty($gatewayResponse['payment_url'])
+            ) {
+                throw new \RuntimeException(
+                    'The Khalti payment attempt is not ready to be saved.'
+                );
+            }
+
+            $payment->update([
+                'status' => 'pending',
+                'gateway_reference' => $gatewayResponse['pidx'],
+                'raw_response' => $gatewayResponse,
+            ]);
+        }, 3);
+    }
+
+    public function markKhaltiInitiationUncertain(int $paymentId, string $message): void {
+        Payment::query()
+            ->whereKey($paymentId)
+            ->where('status', 'initiating')
+            ->update([
+                'status' => 'reconciliation_required',
+                'raw_response' => json_encode([
+                    'initiation_error' => $message,
+                ]),
+                'updated_at' => now(),
+            ]);
+    }
+
+    public function markAttemptTerminal(int $paymentId, string $status, array $gatewayResponse): void {
+        if (!in_array($status, ['failed', 'expired'], true)) {
+            throw new \InvalidArgumentException('Invalid terminal payment status.');
+        }
+
+        Payment::query()
+            ->whereKey($paymentId)
+            ->where('status', 'pending')
+            ->update([
+                'status' => $status,
+                'raw_response' => $gatewayResponse,
+                'updated_at' => now(),
+            ]);
     }
 
     public function completePayment(
@@ -300,11 +421,20 @@ class CheckoutGroupPaymentService
                     'order_ids' => [],
                 ];
             }
+            // Protect reservations belonging to other checkout groups too.
+            $allActiveReservations = StockReservation::query()
+                ->whereIn('shop_product_id', $productIds)
+                ->where('status', 'active')
+                ->where('expires_at', '>', now())
+                ->selectRaw('shop_product_id, SUM(quantity) as reserved_quantity')
+                ->groupBy('shop_product_id')
+                ->pluck('reserved_quantity', 'shop_product_id');
 
             foreach ($reservedQuantities as $productId => $quantity) {
                 $product = $products->get($productId);
+                $allReserved = (int) ($allActiveReservations[$productId] ?? 0);
 
-                if (!$product || (int) $product->stock < $quantity) {
+                if (!$product || (int) $product->stock < $allReserved) {
                     $payment->update([
                         'status' => 'reconciliation_required',
                         'gateway_reference' => $gatewayReference,
@@ -387,7 +517,7 @@ class CheckoutGroupPaymentService
             ];
         }, 3);
 
-        // Send order notifications only after the database transaction commits.
+        // Send notifications only after the transaction commits.
         if ($result['completed'] && $result['notify']) {
             $orders = Order::query()
                 ->whereIn('id', $result['order_ids'])
@@ -395,15 +525,32 @@ class CheckoutGroupPaymentService
                 ->get();
 
             foreach ($orders as $order) {
-                $order->user?->notify(new OrderPlacedNotification($order));
-
-                if ($order->shop?->owner) {
-                    $order->shop->owner->notify(
-                        new AdminNewOrderNotification($order)
+                try {
+                    $order->user?->notify(
+                        new OrderPlacedNotification($order)
                     );
+                } catch (\Throwable $e) {
+                    Log::error('Customer order notification failed.', [
+                        'order_id' => $order->id,
+                        'message' => $e->getMessage(),
+                    ]);
+                }
+
+                try {
+                    if ($order->shop?->owner) {
+                        $order->shop->owner->notify(
+                            new AdminNewOrderNotification($order)
+                        );
+                    }
+                } catch (\Throwable $e) {
+                    Log::error('Admin order notification failed.', [
+                        'order_id' => $order->id,
+                        'message' => $e->getMessage(),
+                    ]);
                 }
             }
         }
+
 
         return $result['completed'];
     }

@@ -26,36 +26,69 @@ class KhaltiPaymentController extends Controller
             'khalti'
         );
 
+        $preparation = $paymentService->prepareKhaltiInitiation(
+            $payment->id
+        );
+
+        if ($preparation['state'] === 'ready') {
+            return response()->json([
+                'success' => true,
+                'payment_id' => $payment->id,
+                'payment_url' => $preparation['payment_url'],
+                'pidx' => $preparation['pidx'],
+            ]);
+        }
+
+        if ($preparation['state'] === 'in_progress') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Payment initiation is already in progress. Please wait.',
+            ], 409);
+        }
+
+        if ($preparation['state'] !== 'initiate') {
+            return response()->json([
+                'success' => false,
+                'message' => 'This payment attempt cannot be initiated again.',
+            ], 409);
+        }
+
         try {
             $result = $khalti->initiate($payment);
+
+            if (empty($result['pidx']) || empty($result['payment_url'])) {
+                throw new \RuntimeException(
+                    'Khalti returned an incomplete initiation response.'
+                );
+            }
+
+            $paymentService->storeKhaltiInitiation(
+                $payment->id,
+                $result
+            );
+
+            return response()->json([
+                'success' => true,
+                'payment_id' => $payment->id,
+                'payment_url' => $result['payment_url'],
+                'pidx' => $result['pidx'],
+            ]);
         } catch (\Throwable $e) {
-            Log::error('Khalti payment initiation exception', [
+            Log::error('Khalti payment initiation requires reconciliation.', [
                 'payment_id' => $payment->id,
                 'message' => $e->getMessage(),
             ]);
 
+            $paymentService->markKhaltiInitiationUncertain(
+                $payment->id,
+                $e->getMessage()
+            );
+
             return response()->json([
-                'message' => 'Unable to initiate Khalti payment.',
+                'success' => false,
+                'message' => 'Khalti initiation could not be confirmed. This attempt requires reconciliation before retrying.',
             ], 502);
         }
-
-        if (empty($result['pidx']) || empty($result['payment_url'])) {
-            return response()->json([
-                'message' => 'Khalti did not return a valid payment URL.',
-            ], 502);
-        }
-
-        $payment->update([
-            'gateway_reference' => $result['pidx'],
-            'raw_response' => $result,
-        ]);
-
-        return response()->json([
-            'success' => true,
-            'payment_id' => $payment->id,
-            'payment_url' => $result['payment_url'],
-            'pidx' => $result['pidx'],
-        ]);
     }
 
     public function callback(
@@ -85,35 +118,67 @@ class KhaltiPaymentController extends Controller
         $verified = $khalti->lookup($pidx);
 
         if (
-            ($verified['status'] ?? '') !== 'Completed' ||
             ($verified['pidx'] ?? null) !== $pidx ||
-            (int) ($verified['total_amount'] ?? 0) !==
-                (int) round((float) $payment->amount * 100)
+            !isset($verified['status'])
         ) {
             return response()->json([
                 'message' => 'Khalti payment verification failed.',
             ], 422);
         }
 
-        // Keep pidx as the stable gateway reference so repeated callbacks
-        // can still locate the same payment attempt.
-        $completed = $paymentService->completePayment(
-            $payment->id,
-            $pidx,
-            $verified
-        );
+        $gatewayStatus = strtolower(trim($verified['status']));
 
-        if (!$completed) {
+        if ($gatewayStatus === 'completed') {
+            if (
+                (int) ($verified['total_amount'] ?? 0) !==
+                (int) round((float) $payment->amount * 100)
+            ) {
+                return response()->json([
+                    'message' => 'Khalti payment amount does not match.',
+                ], 422);
+            }
+
+            $completed = $paymentService->completePayment(
+                $payment->id,
+                $pidx,
+                $verified
+            );
+
+            if (!$completed) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Payment was received but requires reconciliation. The order has not been automatically confirmed.',
+                ], 409);
+            }
+
             return response()->json([
-                'success' => false,
-                'message' => 'Payment was received but requires reconciliation. The order has not been automatically confirmed.',
-            ], 409);
+                'success' => true,
+                'message' => 'Khalti payment verified successfully.',
+                'checkout_group_id' => $payment->checkout_group_id,
+            ]);
+        }
+
+        if ($gatewayStatus === 'expired') {
+            $paymentService->markAttemptTerminal(
+                $payment->id,
+                'expired',
+                $verified
+            );
+        } elseif (in_array($gatewayStatus, [
+            'failed',
+            'user canceled',
+        ], true)) {
+            $paymentService->markAttemptTerminal(
+                $payment->id,
+                'failed',
+                $verified
+            );
         }
 
         return response()->json([
-            'success' => true,
-            'message' => 'Khalti payment verified successfully.',
-            'checkout_group_id' => $payment->checkout_group_id,
-        ]);
+            'success' => false,
+            'message' => 'Khalti has not confirmed a successful payment.',
+            'payment_status' => $gatewayStatus,
+        ], 422);
     }
 }
