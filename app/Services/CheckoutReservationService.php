@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Checkout;
 use App\Models\CheckoutGroup;
 use App\Models\ShopProduct;
 use App\Models\StockReservation;
@@ -15,109 +16,148 @@ class CheckoutReservationService
     private const ATTEMPT_WINDOW_MINUTES = 30;
     private const MAX_ATTEMPTS = 2;
 
-    public function reserve(User $user, int $groupId): CheckoutGroup
+    /**
+     * Reserve stock for every payment group in a checkout atomically.
+     */
+    public function reserveCheckout(User $user, int $checkoutId): Checkout
     {
-        return DB::transaction(function () use ($user, $groupId) {
+        // Expire old reservations before starting a new reservation attempt.
+        $this->expireDue();
+
+        return DB::transaction(function () use ($user, $checkoutId) {
             $now = now();
 
-            $this->expireDue();
-
-            $group = CheckoutGroup::query()
-                ->whereKey($groupId)
-                ->whereHas('checkout', fn ($q) =>
-                    $q->where('user_id', $user->id)
-                )
+            // Lock the checkout first so two requests cannot reserve it simultaneously.
+            $checkout = Checkout::query()
+                ->whereKey($checkoutId)
+                ->where('user_id', $user->id)
                 ->lockForUpdate()
                 ->firstOrFail();
-
-            // A repeated request must not extend the reservation.
-            if (
-                $group->status === 'reserved' &&
-                $group->expires_at &&
-                $group->expires_at->isFuture()
-            ) {
-                return $group->load('stockReservations');
-            }
-
-            if ($group->status !== 'pending') {
+            if (in_array($checkout->status, ['completed', 'cancelled'], true)) {
                 throw ValidationException::withMessages([
-                    'checkout_group' => [
-                        'This checkout group can no longer be reserved. Create a new checkout.',
+                    'checkout' => [
+                        'This checkout can no longer be reserved.',
                     ],
                 ]);
             }
+            $groups = $checkout->groups()
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
 
-            // Never allow a released or expired group to reserve again.
-            if ($group->stockReservations()->exists()) {
+            if ($groups->isEmpty()) {
                 throw ValidationException::withMessages([
-                    'checkout_group' => [
-                        'This checkout group has already had a reservation attempt. Create a new checkout.',
-                    ],
+                    'checkout' => ['This checkout has no payment groups.'],
                 ]);
             }
 
-            $group->load([
+            // A repeated request must return the existing reservation,
+            // without extending its expiry.
+            $allAlreadyReserved = $groups->every(
+                fn ($group) =>
+                    $group->status === 'reserved' &&
+                    $group->expires_at &&
+                    $group->expires_at->isFuture()
+            );
+
+            if ($allAlreadyReserved) {
+                return $checkout->fresh([
+                    'groups.stockReservations',
+                ]);
+            }
+
+            // Do not allow a partial reservation state.
+            // Expired groups can be retried; completed/cancelled groups cannot.
+            foreach ($groups as $group) {
+                if (!in_array($group->status, ['pending', 'expired'], true)) {
+                    throw ValidationException::withMessages([
+                        'checkout' => [
+                            'This checkout cannot be reserved in its current state.',
+                        ],
+                    ]);
+                }
+            }
+
+            $groups->load([
                 'items.shopProduct.shop.owner',
                 'items.shopProduct.product.category',
             ]);
 
-            if ($group->items->isEmpty()) {
+            $allItems = $groups->flatMap(fn ($group) => $group->items);
+
+            if ($allItems->isEmpty()) {
                 throw ValidationException::withMessages([
-                    'checkout_group' => ['This checkout group has no items.'],
+                    'checkout' => ['This checkout contains no products.'],
                 ]);
             }
 
-            // Validate shops, payment methods and saved prices.
-            foreach ($group->items as $item) {
-                $product = $item->shopProduct;
-                $shop = $product?->shop;
-
-                if (!$product || !$shop || !$product->product) {
+            // Validate every item across every payment group.
+            foreach ($groups as $group) {
+                if ($group->items->isEmpty()) {
                     throw ValidationException::withMessages([
-                        'items' => ['A product in this checkout is no longer available.'],
-                    ]);
-                }
-
-                if (!$shop->canAcceptOrders()) {
-                    throw ValidationException::withMessages([
-                        'shop' => ["{$shop->shop_name} cannot currently accept orders."],
-                    ]);
-                }
-
-                if (!$shop->acceptsPaymentMethod($group->payment_method)) {
-                    throw ValidationException::withMessages([
-                        'payment_method' => [
-                            "{$shop->shop_name} no longer accepts this payment method.",
+                        'checkout' => [
+                            'One of the payment groups contains no products.',
                         ],
                     ]);
                 }
 
-                if (!$product->is_available) {
-                    throw ValidationException::withMessages([
-                        'stock' => ["{$product->product->name} is unavailable."],
-                    ]);
-                }
+                foreach ($group->items as $item) {
+                    $product = $item->shopProduct;
+                    $shop = $product?->shop;
 
-                if (
-                    round((float) $item->unit_price, 2) !==
-                    round((float) $product->effective_price, 2)
-                ) {
-                    throw ValidationException::withMessages([
-                        'price' => [
-                            "The price of {$product->product->name} has changed. Please create a new checkout.",
-                        ],
-                    ]);
+                    if (!$product || !$shop || !$product->product) {
+                        throw ValidationException::withMessages([
+                            'items' => [
+                                'A product in this checkout is no longer available.',
+                            ],
+                        ]);
+                    }
+
+                    if (!$shop->canAcceptOrders()) {
+                        throw ValidationException::withMessages([
+                            'shop' => [
+                                "{$shop->shop_name} cannot currently accept orders.",
+                            ],
+                        ]);
+                    }
+
+                    if (!$shop->acceptsPaymentMethod($group->payment_method)) {
+                        throw ValidationException::withMessages([
+                            'payment_method' => [
+                                "{$shop->shop_name} no longer accepts this payment method.",
+                            ],
+                        ]);
+                    }
+
+                    if (!$product->is_available) {
+                        throw ValidationException::withMessages([
+                            'stock' => [
+                                "{$product->product->name} is unavailable.",
+                            ],
+                        ]);
+                    }
+
+                    if (
+                        round((float) $item->unit_price, 2) !==
+                        round((float) $product->effective_price, 2)
+                    ) {
+                        throw ValidationException::withMessages([
+                            'price' => [
+                                "The price of {$product->product->name} has changed. Please create a new checkout.",
+                            ],
+                        ]);
+                    }
                 }
             }
 
-            // Combine different cart lines for the same shop product.
-            $quantities = $group->items
+            // Combine quantities for the same shop product across all groups.
+            $quantities = $allItems
                 ->groupBy('shop_product_id')
                 ->map(fn ($items) => (int) $items->sum('quantity'));
 
             $productIds = $quantities->keys()->sort()->values();
 
-            // Lock product rows in a consistent order to prevent overselling.
+            // Lock every relevant inventory row in a consistent order.
             $products = ShopProduct::query()
                 ->whereIn('id', $productIds)
                 ->orderBy('id')
@@ -136,25 +176,31 @@ class CheckoutReservationService
                 ->whereIn('shop_product_id', $productIds)
                 ->where('status', 'active')
                 ->where('expires_at', '>', $now)
-                ->selectRaw('shop_product_id, SUM(quantity) as reserved_quantity')
+                ->selectRaw(
+                    'shop_product_id, SUM(quantity) as reserved_quantity'
+                )
                 ->groupBy('shop_product_id')
                 ->pluck('reserved_quantity', 'shop_product_id');
 
-            // Load this customer's recent reservation attempts.
+            // Count this customer's recent attempts for these products.
             $recentAttempts = StockReservation::query()
                 ->whereIn('shop_product_id', $productIds)
-                ->whereHas('checkoutGroup.checkout', fn ($q) =>
-                    $q->where('user_id', $user->id)
+                ->whereHas(
+                    'checkoutGroup.checkout',
+                    fn ($query) => $query->where('user_id', $user->id)
                 )
-                ->where('created_at', '>=', $now->copy()->subMinutes(
-                    self::ATTEMPT_WINDOW_MINUTES
-                ))
+                ->where(
+                    'created_at',
+                    '>=',
+                    $now->copy()->subMinutes(self::ATTEMPT_WINDOW_MINUTES)
+                )
                 ->get()
                 ->groupBy('shop_product_id');
 
+            // Validate stock and retry limits for every product before
+            // creating any reservation records.
             foreach ($quantities as $productId => $requiredQuantity) {
                 $product = $products->get($productId);
-
                 $attempts = $recentAttempts->get($productId, collect());
 
                 if ($attempts->count() >= self::MAX_ATTEMPTS) {
@@ -168,6 +214,7 @@ class CheckoutReservationService
                 $hasActiveOwnReservation = $attempts->contains(
                     fn ($reservation) =>
                         $reservation->status === 'active' &&
+                        $reservation->expires_at &&
                         $reservation->expires_at->isFuture()
                 );
 
@@ -179,7 +226,10 @@ class CheckoutReservationService
                     ]);
                 }
 
-                $alreadyReserved = (int) ($reservedQuantities[$productId] ?? 0);
+                $alreadyReserved = (int) (
+                    $reservedQuantities[$productId] ?? 0
+                );
+
                 $availableStock = (int) $product->stock - $alreadyReserved;
 
                 if ($requiredQuantity > $availableStock) {
@@ -191,88 +241,173 @@ class CheckoutReservationService
                 }
             }
 
+            // All products passed validation. Create reservations for each
+            // group using one common expiry time.
             $expiresAt = $now->copy()->addMinutes(
                 self::RESERVATION_MINUTES
             );
 
-            foreach ($quantities as $productId => $quantity) {
-                $group->stockReservations()->create([
-                    'shop_product_id' => $productId,
-                    'quantity' => $quantity,
-                    'status' => 'active',
+            foreach ($groups as $group) {
+                $groupItems = $group->items
+                    ->groupBy('shop_product_id')
+                    ->map(fn ($items) => (int) $items->sum('quantity'));
+
+                foreach ($groupItems as $productId => $quantity) {
+                    $group->stockReservations()->create([
+                        'shop_product_id' => $productId,
+                        'quantity' => $quantity,
+                        'status' => 'active',
+                        'expires_at' => $expiresAt,
+                    ]);
+                }
+
+                $group->update([
+                    'status' => 'reserved',
                     'expires_at' => $expiresAt,
                 ]);
             }
 
-            $group->update([
+            $checkout->update([
                 'status' => 'reserved',
-                'expires_at' => $expiresAt,
             ]);
 
-            return $group->fresh('stockReservations');
+            return $checkout->fresh([
+                'groups.stockReservations',
+            ]);
         }, 3);
     }
 
-    public function release(User $user, int $groupId): CheckoutGroup
+    /**
+     * Release active reservations for all unfinished groups in a checkout.
+     */
+    public function releaseCheckout(User $user, int $checkoutId): Checkout
     {
-        return DB::transaction(function () use ($user, $groupId) {
-            $group = CheckoutGroup::query()
-                ->whereKey($groupId)
-                ->whereHas('checkout', fn ($q) =>
-                    $q->where('user_id', $user->id)
-                )
+        return DB::transaction(function () use ($user, $checkoutId) {
+            $checkout = Checkout::query()
+                ->whereKey($checkoutId)
+                ->where('user_id', $user->id)
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            if ($group->status === 'completed') {
-                throw ValidationException::withMessages([
-                    'checkout_group' => [
-                        'A completed checkout group cannot be released.',
-                    ],
-                ]);
+            $groups = $checkout->groups()
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            foreach ($groups as $group) {
+                // Never release a group whose order placement is complete.
+                if ($group->status === 'completed') {
+                    continue;
+                }
+
+                $group->stockReservations()
+                    ->where('status', 'active')
+                    ->update([
+                        'status' => 'released',
+                        'released_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+
+                // Keep the group retryable. Its previous reservation
+                // records remain as an audit trail.
+                if ($group->status === 'reserved') {
+                    $group->update([
+                        'status' => 'pending',
+                        'expires_at' => null,
+                    ]);
+                }
             }
 
-            if ($group->status === 'cancelled') {
-                return $group->load('stockReservations');
-            }
+            $hasCompletedGroup = $groups->contains(
+                fn ($group) => $group->status === 'completed'
+            );
 
-            $group->stockReservations()
-                ->where('status', 'active')
-                ->update([
-                    'status' => 'released',
-                    'released_at' => now(),
-                    'updated_at' => now(),
-                ]);
-
-            $group->update([
-                'status' => 'cancelled',
-                'cancelled_at' => now(),
+            $checkout->update([
+                'status' => $hasCompletedGroup ? 'partially_completed' : 'draft',
             ]);
 
-            return $group->fresh('stockReservations');
+            return $checkout->fresh([
+                'groups.stockReservations',
+            ]);
         }, 3);
     }
 
+    /**
+     * Mark expired reservation records and their groups as expired.
+     */
     public function expireDue(): void
     {
         $now = now();
 
-        StockReservation::query()
-            ->where('status', 'active')
-            ->where('expires_at', '<=', $now)
-            ->update([
-                'status' => 'expired',
-                'released_at' => $now,
-                'updated_at' => $now,
-            ]);
-
-        CheckoutGroup::query()
+        $dueGroups = CheckoutGroup::query()
             ->where('status', 'reserved')
             ->whereNotNull('expires_at')
             ->where('expires_at', '<=', $now)
-            ->update([
-                'status' => 'expired',
-                'updated_at' => $now,
-            ]);
+            ->orderBy('checkout_id')
+            ->orderBy('id')
+            ->get(['id', 'checkout_id']);
+
+        foreach ($dueGroups as $dueGroup) {
+            DB::transaction(function () use ($dueGroup, $now) {
+                // Always lock checkout before its groups and reservations.
+                $checkout = Checkout::query()
+                    ->whereKey($dueGroup->checkout_id)
+                    ->lockForUpdate()
+                    ->first();
+
+                if (!$checkout) {
+                    return;
+                }
+
+                $group = CheckoutGroup::query()
+                    ->whereKey($dueGroup->id)
+                    ->where('checkout_id', $checkout->id)
+                    ->lockForUpdate()
+                    ->first();
+
+                // Another request may already have completed or extended it.
+                if (
+                    !$group ||
+                    $group->status !== 'reserved' ||
+                    !$group->expires_at ||
+                    $group->expires_at->gt($now)
+                ) {
+                    return;
+                }
+
+                $reservationIds = $group->stockReservations()
+                    ->where('status', 'active')
+                    ->where('expires_at', '<=', $now)
+                    ->lockForUpdate()
+                    ->pluck('id');
+
+                if ($reservationIds->isNotEmpty()) {
+                    StockReservation::query()
+                        ->whereIn('id', $reservationIds)
+                        ->where('status', 'active')
+                        ->update([
+                            'status' => 'expired',
+                            'released_at' => $now,
+                            'updated_at' => $now,
+                        ]);
+                }
+
+                $group->update([
+                    'status' => 'expired',
+                ]);
+
+                // Return the checkout to draft only when every group has expired.
+                if (
+                    $checkout->status === 'reserved' &&
+                    !$checkout->groups()
+                        ->where('status', '!=', 'expired')
+                        ->exists()
+                ) {
+                    $checkout->update([
+                        'status' => 'draft',
+                    ]);
+                }
+            }, 3);
+        }
     }
 }

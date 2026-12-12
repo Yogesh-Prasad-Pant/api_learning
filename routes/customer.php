@@ -56,8 +56,8 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/preview', [CheckoutController::class, 'preview']);
         Route::post('/prepare', [CheckoutController::class, 'prepare']);
         Route::post('/', [CheckoutController::class, 'store']);
-        Route::post('/{checkoutId}/groups/{groupId}/reserve', [CheckoutController::class, 'reserveGroup'])->whereNumber('checkoutId')->whereNumber('groupId');
-        Route::post('/{checkoutId}/groups/{groupId}/release', [CheckoutController::class, 'releaseGroup'])->whereNumber('checkoutId')->whereNumber('groupId');
+        Route::post('/{checkoutId}/reserve', [CheckoutController::class, 'reserveCheckout'])->whereNumber('checkoutId');
+        Route::post('/{checkoutId}/release', [CheckoutController::class, 'releaseCheckout'])->whereNumber('checkoutId');
         Route::post('/{checkoutId}/groups/{groupId}/place', [CheckoutController::class, 'placeGroup'])->whereNumber('checkoutId')->whereNumber('groupId');
         Route::get('/{checkoutId}', [CheckoutController::class, 'show'])->whereNumber('checkoutId');
     });

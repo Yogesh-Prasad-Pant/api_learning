@@ -41,14 +41,16 @@ class CheckoutController extends Controller
             'data' => $checkout,
         ], 201);
     }
-    public function show( Request $request, int $checkoutId): JsonResponse {
+    public function show(Request $request, int $checkoutId): JsonResponse{
         $checkout = Checkout::query()
             ->where('user_id', $request->user()->id)
             ->with([
                 'groups' => function ($query) {
-                    $query->whereNotIn('status', ['cancelled', 'expired']);
+                    $query->orderBy('id');
                 },
                 'groups.items',
+                'groups.stockReservations',
+                'groups.orders.orderItems',
             ])
             ->findOrFail($checkoutId);
 
@@ -58,40 +60,28 @@ class CheckoutController extends Controller
             'data' => $checkout,
         ]);
     }
-    public function reserveGroup(Request $request, int $checkoutId, int $groupId, CheckoutReservationService $reservationService): JsonResponse {
-        $checkout = Checkout::query()
-            ->where('user_id', $request->user()->id)
-            ->findOrFail($checkoutId);
-
-        $checkout->groups()->findOrFail($groupId);
-
-        $group = $reservationService->reserve(
+    public function reserveCheckout(Request $request, int $checkoutId, CheckoutReservationService $reservationService): JsonResponse {
+        $checkout = $reservationService->reserveCheckout(
             $request->user(),
-            $groupId
+            $checkoutId
         );
 
         return response()->json([
             'success' => true,
-            'message' => 'Stock reserved successfully.',
-            'data' => $group,
+            'message' => 'Stock reserved successfully for the entire checkout.',
+            'data' => $checkout,
         ]);
     }
-    public function releaseGroup(Request $request, int $checkoutId, int $groupId, CheckoutReservationService $reservationService): JsonResponse {
-        $checkout = Checkout::query()
-            ->where('user_id', $request->user()->id)
-            ->findOrFail($checkoutId);
-
-        $checkout->groups()->findOrFail($groupId);
-
-        $group = $reservationService->release(
+    public function releaseCheckout(Request $request,int $checkoutId,CheckoutReservationService $reservationService): JsonResponse {
+        $checkout = $reservationService->releaseCheckout(
             $request->user(),
-            $groupId
+            $checkoutId
         );
 
         return response()->json([
             'success' => true,
-            'message' => 'Checkout group reservation released.',
-            'data' => $group,
+            'message' => 'Checkout reservations released successfully.',
+            'data' => $checkout,
         ]);
     }
     public function placeGroup(Request $request, int $checkoutId, int $groupId, OrderService $orderService): JsonResponse {

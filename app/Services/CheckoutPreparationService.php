@@ -7,6 +7,7 @@ use App\Models\Cart;
 use Illuminate\Validation\ValidationException;
 use App\Models\Checkout;
 use Illuminate\Support\Facades\DB;
+use App\Models\StockReservation;
 
 class CheckoutPreparationService
 {
@@ -21,10 +22,25 @@ class CheckoutPreparationService
             'items.shop.owner',
             'items.shopProduct.product',
         ]);
+        // Get the shop products currently present in this cart.
+        $shopProductIds = $cart->items
+            ->pluck('shop_product_id')
+            ->filter()
+            ->unique()
+            ->values();
+
+        // Calculate quantities held by active, unexpired reservations.
+        $reservedQuantities = StockReservation::query()
+            ->whereIn('shop_product_id', $shopProductIds)
+            ->where('status', 'active')
+            ->where('expires_at', '>', now())
+            ->selectRaw('shop_product_id, SUM(quantity) as reserved_quantity')
+            ->groupBy('shop_product_id')
+            ->pluck('reserved_quantity', 'shop_product_id');
 
         $shops = $cart->items
             ->groupBy('shop_id')
-            ->map(function ($items, $shopId) {
+            ->map(function ($items, $shopId) use ($reservedQuantities) {
 
                 $shop = $items->first()->shop;
 
@@ -49,7 +65,7 @@ class CheckoutPreparationService
                         ? $shop->canAcceptOrders()
                         : false,
 
-                    'items' => $items->map(function ($item) {
+                    'items' => $items->map(function ($item) use ($reservedQuantities) {
 
                         $shopProduct = $item->shopProduct;
 
@@ -69,10 +85,20 @@ class CheckoutPreparationService
                                     2
                                 )
                                 : 0,
+                            'available_stock' => $shopProduct
+                            ? max(
+                                0,
+                                (int) $shopProduct->stock -
+                                (int) ($reservedQuantities[$item->shop_product_id] ?? 0)
+                            )
+                            : 0,
 
-                            'available' => $shopProduct
-                                && $shopProduct->is_available
-                                && $shopProduct->stock >= $item->quantity,
+                        'available' => $shopProduct
+                            && $shopProduct->is_available
+                            && (
+                                (int) $shopProduct->stock -
+                                (int) ($reservedQuantities[$item->shop_product_id] ?? 0)
+                            ) >= (int) $item->quantity,
                         ];
                     })->values(),
                 ];
