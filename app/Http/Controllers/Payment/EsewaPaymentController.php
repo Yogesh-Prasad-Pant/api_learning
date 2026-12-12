@@ -3,152 +3,111 @@
 namespace App\Http\Controllers\Payment;
 
 use App\Http\Controllers\Controller;
-use App\Models\Order;
 use App\Models\Payment;
+use App\Services\CheckoutGroupPaymentService;
 use App\Services\EsewaService;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Schema;
 
 class EsewaPaymentController extends Controller
 {
-    protected EsewaService $esewaService;
-
-    public function __construct(EsewaService $esewaService)
-    {
-        $this->esewaService = $esewaService;
-    }
-
-    /**
-     * Initiate eSewa Payment for an unpaid order.
-     * POST /api/payments/esewa/initiate
-     */
-    public function initiate(Request $request)
-    {
-        $request->validate([
-            'order_id' => 'required|exists:orders,id',
+    public function initiate(
+        Request $request,
+        CheckoutGroupPaymentService $paymentService,
+        EsewaService $esewa
+    ) {
+        $validated = $request->validate([
+            'checkout_group_id' => ['required', 'integer'],
         ]);
 
-        // Lock to the authenticated customer for security
-        $order = Order::where('user_id', $request->user()->id)
-            ->where('id', $request->order_id)
-            ->firstOrFail();
-
-        if (strtoupper($order->payment_status) === 'PAID') {
-            return response()->json([
-                'success' => false,
-                'message' => 'This order is already paid.',
-            ], 400);
-        }
-
-        // Generate a unique transaction UUID (Order ID + Timestamp)
-        $transactionUuid = 'ORD-' . $order->id . '-' . time();
-
-        // Get payload & signature from EsewaService
-        $payload = $this->esewaService->getPaymentPayload($order, $transactionUuid);
+        $payment = $paymentService->createPayment(
+            $request->user(),
+            (int) $validated['checkout_group_id'],
+            'esewa'
+        );
 
         return response()->json([
             'success' => true,
-            'message' => 'eSewa payment initiated successfully.',
-            'payload' => $payload,
+            'payment_id' => $payment->id,
+            'payload' => $esewa->paymentPayload($payment),
         ]);
     }
 
-    /**
-     * Handle eSewa Redirect Callback on Payment Success.
-     * GET /api/payments/esewa/success
-     */
-    public function success(Request $request)
-    {
-        $encodedData = $request->query('data');
+    public function success(
+        Request $request,
+        EsewaService $esewa,
+        CheckoutGroupPaymentService $paymentService
+    ) {
+        $encoded = $request->query('data');
 
-        if (!$encodedData) {
-            return response()->json(['success' => false, 'message' => 'Invalid response payload from eSewa.'], 400);
+        if (!$encoded) {
+            return response()->json(['message' => 'Missing eSewa response.'], 400);
         }
 
-        $decodedData = json_decode(base64_decode($encodedData), true);
+        $decoded = base64_decode($encoded, true);
+        $data = $decoded ? json_decode($decoded, true) : null;
 
-        if (!$decodedData) {
-            return response()->json(['success' => false, 'message' => 'Failed to decode eSewa response.'], 400);
+        if (!is_array($data) || !$esewa->verifyResponseSignature($data)) {
+            return response()->json(['message' => 'Invalid eSewa response signature.'], 422);
         }
 
-        $status          = $decodedData['status'] ?? null;
-        $totalAmount     = $decodedData['total_amount'] ?? null;
-        $transactionUuid = $decodedData['transaction_uuid'] ?? null;
-        $productCode     = $decodedData['product_code'] ?? null;
-        $refId           = $decodedData['transaction_code'] ?? null;
+        $uuid = $data['transaction_uuid'] ?? null;
 
-        if ($status !== 'COMPLETE') {
-            return response()->json(['success' => false, 'message' => 'Payment was not completed.'], 400);
+        $payment = Payment::where('transaction_code', $uuid)
+            ->where('payment_method', 'esewa')
+            ->first();
+
+        if (!$payment) {
+            return response()->json(['message' => 'Payment record not found.'], 404);
         }
 
-        // Verify transaction directly with eSewa API
-        $isVerified = $this->esewaService->verifyTransaction($productCode, $totalAmount, $transactionUuid);
+        $verified = $esewa->verifyTransaction(
+            $payment->transaction_code,
+            (float) $payment->amount
+        );
 
-        if (!$isVerified) {
-            return response()->json(['success' => false, 'message' => 'eSewa payment verification failed.'], 422);
+        if (
+            strtoupper($verified['status'] ?? '') !== 'COMPLETE' ||
+            round((float) ($verified['total_amount'] ?? 0), 2) !==
+                round((float) $payment->amount, 2) ||
+            ($verified['transaction_uuid'] ?? null) !== $payment->transaction_code
+        ) {
+            return response()->json(['message' => 'Payment verification failed.'], 422);
         }
 
-        // Extract internal Order ID from ORD-{id}-{timestamp}
-        $parts = explode('-', $transactionUuid);
-        $orderId = $parts[1] ?? null;
+        $reference = (string) (
+            $verified['ref_id'] ??
+            $verified['transaction_code'] ??
+            $payment->transaction_code
+        );
 
-        $order = Order::find($orderId);
+        $completed = $paymentService->completePayment(
+            $payment->id,
+            $reference,
+            ['callback' => $data, 'verification' => $verified]
+        );
 
-        if (!$order) {
-            return response()->json(['success' => false, 'message' => 'Order not found.'], 404);
-        }
-
-        // If already paid, avoid duplicate creation (Idempotency)
-        if (strtoupper($order->payment_status) === 'PAID') {
+        if (!$completed) {
             return response()->json([
-                'success' => true,
-                'message' => 'Payment already recorded.',
-                'order_id' => $order->id,
-            ]);
+                'success' => false,
+                'message' => 'Payment received but requires reconciliation because the reservation is no longer valid.',
+            ], 409);
         }
-
-        DB::transaction(function () use ($order, $refId, $decodedData) {
-            // Update Order Status & Payment Status
-            $order->update([
-                'payment_status' => 'PAID',
-                'status'         => 'processing', // Move order from pending to processing
-            ]);
-
-            // Log Payment Record if table exists
-            if (Schema::hasTable('payments')) {
-                Payment::firstOrCreate(
-                    ['transaction_code' => $refId],
-                    [
-                        'order_id'       => $order->id,
-                        'payment_method' => 'ESEWA',
-                        'amount'         => $order->total_amount,
-                        'status'         => 'COMPLETED',
-                        'raw_response'   => json_encode($decodedData),
-                    ]
-                );
-            }
-        });
 
         return response()->json([
-            'success'  => true,
-            'message'  => 'Payment successful! Order status updated to PAID.',
-            'order_id' => $order->id,
+            'success' => true,
+            'message' => 'Payment verified successfully.',
+            'checkout_group_id' => $payment->checkout_group_id,
         ]);
     }
 
-    /**
-     * Handle eSewa Redirect Callback on Payment Failure/Cancellation.
-     * GET /api/payments/esewa/failure
-     */
     public function failure(Request $request)
     {
-        Log::warning('eSewa Payment Failed or Cancelled by User', $request->all());
+        Log::warning('eSewa payment cancelled or failed', $request->query());
 
         return response()->json([
             'success' => false,
-            'message' => 'Payment failed or was cancelled by user.',
-        ], 400);
+            'message' => 'Payment was not completed. You may retry while your reservation is active.',
+        ]);
     }
 }

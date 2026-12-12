@@ -43,7 +43,6 @@ class OrderController extends Controller
     {
         $validated = $request->validate([
             'status'             => 'nullable|string|in:pending,processing,shipped,delivered,cancelled,returned',
-            'payment_status'     => 'nullable|string|in:unpaid,paid,partially_refunded,refunded',
             'tracking_number'    => 'nullable|string|max:255',
             'admin_note'         => 'nullable|string|max:500',
             'delivery_type'      => 'nullable|string|in:shop_self,platform_courier,third_party',
