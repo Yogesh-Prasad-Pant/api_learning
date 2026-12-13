@@ -3,258 +3,454 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
-use App\Models\Admin;
 use App\Http\Resources\AdminResource;
-use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
+use App\Models\Admin;
 use App\Notifications\KycStatusUpdated;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 
 class AdminManagementController extends Controller
 {
-      //function for showing the admins
+    /**
+     * List active or soft-deleted admin accounts.
+     */
     public function index(Request $request)
     {
-        $query = Admin::query();
-        if(auth('admin')->user()->isSuperAdmin() && $request->has('only_trashed') ){
-            $query->onlyTrashed();
-        }
+        $validated = $request->validate([
+            'search' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'status' => ['sometimes', 'nullable', 'in:pending,active,suspended'],
+            'kyc_status' => [
+                'sometimes',
+                'nullable',
+                'in:not_submitted,pending,verified,rejected',
+            ],
+            'only_trashed' => ['sometimes', 'boolean'],
+        ]);
+
+        $query = !empty($validated['only_trashed'])
+            ? Admin::onlyTrashed()
+            : Admin::query();
+
         $admins = $query
-             ->when($request->search, function ($query, $search){
-                $query->where(function($inner) use ($search){
-                    $inner->where('name','like',"%{$search}%")
-                    ->orWhere('email','like',"%{$search}%")
-                    ->orWhere('contact_no', 'like', "%{$search}%");
+            ->when($validated['search'] ?? null, function ($query, $search) {
+                $query->where(function ($inner) use ($search) {
+                    $inner->where('name', 'like', "%{$search}%")
+                        ->orWhere('email', 'like', "%{$search}%")
+                        ->orWhere('contact_no', 'like', "%{$search}%");
                 });
             })
-            ->when($request->status, function ($q,$status){
-                $q->where('status', $status);
+            ->when($validated['status'] ?? null, function ($query, $status) {
+                $query->where('status', $status);
             })
-            ->when($request->kyc_status, function ($q, $kyc_status){
-                $q->where('kyc_status', $kyc_status);
+            ->when($validated['kyc_status'] ?? null, function ($query, $status) {
+                $query->where('kyc_status', $status);
             })
-            ->latest()->paginate(10);
+            ->latest()
+            ->paginate(10);
 
-         
         return AdminResource::collection($admins)->additional([
             'status' => 'success',
-            'search_query' => $request->search
+            'search_query' => $validated['search'] ?? null,
         ]);
     }
 
-    //function to view business  license
+    /**
+     * View a vendor's KYC document.
+     */
     public function viewBusinessLicense($id)
     {
-        $admin = Admin::findOrFail($id);
-
-        if(!$admin->business_license_path || !Storage::disk('private')->exists($admin->business_license_path)){
-            return response()->json(['message'=> 'Business License not found.'], 404);
-        }
-        return Storage::disk('private')->response($admin->business_license_path);
+        return $this->viewDocument($id, 'license');
     }
 
-    //function to  view kyc document
+    /**
+     * View a vendor's private KYC document.
+     */
     public function viewDocument($id, $type)
-    {   
+    {
         $documentMap = [
             'id_proof' => 'id_proof_path',
             'license' => 'business_license_path',
         ];
-        if(!isset($documentMap[$type])){
-            return response()->json(['message' => 'Invalid document type.'], 404);
+
+        if (!isset($documentMap[$type])) {
+            return response()->json([
+                'message' => 'Invalid document type.',
+            ], 404);
         }
+
         $admin = Admin::findOrFail($id);
         $path = $admin->{$documentMap[$type]};
 
-        if(!$path || !Storage::disk('private')->exists($path)){
-            return response()->json(['message' => 'Document not found'], 404);
+        if (!$path || !Storage::disk('private')->exists($path)) {
+            return response()->json([
+                'message' => 'Document not found.',
+            ], 404);
         }
-        $mimeType = Storage::disk('private')->mimeType($path);
-        return Storage::disk('private')->response($path, null, [
-            'Content-type' => $mimeType, 
-            'Content-Disposition' => 'inline'
-        ]);
 
+        return Storage::disk('private')->response($path, null, [
+            'Content-Type' => Storage::disk('private')->mimeType($path),
+            'Content-Disposition' => 'inline',
+        ]);
     }
 
-    // function to change kyc status
+    /**
+     * Update KYC review status.
+     *
+     * KYC verification does not automatically grant business authorization.
+     * Super admins cannot have their KYC status changed through this endpoint.
+     */
     public function changeKycStatus(Request $request, $id)
     {
-        $request->validate([
-            'status' => 'required|in:verified,rejected,pending',
-            'reason' => 'required_if:status,rejected|string|max:255|nullable',
+        $validated = $request->validate([
+            'status' => ['required', 'in:verified,rejected,pending'],
+            'reason' => [
+                'required_if:status,rejected',
+                'nullable',
+                'string',
+                'max:255',
+            ],
         ]);
+
         $admin = Admin::findOrFail($id);
-        $updateData = [
-            'kyc_status' => $request->status,
-            'kyc_notes' => $request->status === 'rejected' ? $request->reason : null,
-        ];
 
-        if($request->status !== 'verified'){
-            $updateData['is_verified'] = false;
+        if ($admin->isSuperAdmin()) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'KYC review applies to vendor accounts only.',
+            ], 422);
         }
 
-        foreach($updateData as $key => $value){
-            $admin->{$key} = $value;
-        }
-        $admin->save();
-        $admin->notify(new KycStatusUpdated($admin->kyc_status, $admin->kyc_notes));
+        $status = $validated['status'];
+        $notes = $status === 'rejected'
+            ? ($validated['reason'] ?? null)
+            : null;
+
+        DB::transaction(function () use ($admin, $status, $notes) {
+            $lockedAdmin = Admin::whereKey($admin->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $lockedAdmin->kyc_status = $status;
+            $lockedAdmin->kyc_notes = $notes;
+
+            // A non-verified KYC status always revokes business authorization.
+            if ($status !== 'verified') {
+                $lockedAdmin->is_verified = false;
+            }
+
+            $lockedAdmin->save();
+
+            DB::afterCommit(function () use ($lockedAdmin, $status, $notes) {
+                $lockedAdmin->notify(
+                    new KycStatusUpdated($status, $notes)
+                );
+            });
+        });
+
+        $admin->refresh();
+
         return response()->json([
             'status' => 'success',
-            'message' => "KYC status updated to {$request->status} successfully.",
+            'message' => "KYC status updated to {$status} successfully.",
             'data' => [
                 'admin_id' => $admin->id,
-                'kyc_status' => $admin->kyc_status
-            ]
+                'kyc_status' => $admin->kyc_status,
+                'is_verified' => $admin->is_verified,
+                'can_manage_business' => $admin->canManageBusiness(),
+            ],
         ]);
     }
 
-    // function for Super Admin to approve a pending account
+    /**
+     * Change a vendor account's active status.
+     */
     public function changeStatus(Request $request, $id)
-    {   
-        $request->validate(['status' => 'required|in:active,pending,suspended']);
-
-        $admin = Admin::find($id);
-        if(!$admin){
-            return response()->json(['message' => 'Admin account not found'], 404);
-        }
-        if((int)auth('admin')->id() === (int)$id && $request->status !== 'active'){
-            return response()->json(['message' => 'You can not suspend or deactive your own super admin account'],400);
-        }
-        $admin->status = $request->status;
-        if (in_array($request->status, ['pending', 'suspended'])) {
-            $admin->is_verified = false;
-        }
-        if($request->status === 'active' && $admin->email_verified_at === null){
-            $admin->email_verified_at = now();
-        }
-        $admin->save();
-        return response()->json([
-            'status' => 'success',
-            'message' => "Admin {$admin->name} is now {$request->status}.",
-            'approved_by' => auth('admin')->user()->name
-        ], 200);
-    }
-
-    //Delete admin logic Temporarly
-    public function deleteAdmin(Request $request,$id = null)
     {
-        $currentUser = auth('admin')->user();
-        $targetId = $id ?? $currentUser->id;
-        $admin = Admin::find($targetId);
-        if(!$admin){
-            return response()->json(['message' => 'Account not found'], 404);
-        }
-        
-        if($currentUser->isSuperAdmin() && (int)$currentUser->id === (int)$targetId){
-            return response()->json(['message' => 'Super admins can not delete themselves'], 403);  
-        }
+        $validated = $request->validate([
+            'status' => ['required', 'in:active,pending,suspended'],
+        ]);
 
-        if(!$currentUser->isSuperAdmin() && (int)$currentUser->id !== (int)$targetId){
-            return response()->json(['message' => 'Unauthorized. You can not delete other account'], 403);
-        }
+        $currentAdmin = $request->user('admin');
+        $admin = Admin::find($id);
 
-        $hasActiveOrders = $admin->shops()->whereHas('orders', function ($q) {
-            $q->whereIn('status', ['pending', 'processing', 'shipped']);
-        })->exists();
-
-        if ($hasActiveOrders) {
-            // Take shops offline to prevent new orders
-            $admin->shops()->update(['status' => 'inactive']);
-
-            return response()->json([
-                'status'  => 'warning',
-                'message' => 'Your shop has been taken offline to prevent new orders. However, you still have pending orders to fulfill. You can only delete your account permanently once all active orders are complete or cancelled.'
-            ], 400);
-        }
-
-        // Put shops offline and soft-delete admin
-        $admin->shops()->update(['status' => 'inactive']);
-        $admin->delete();
-
-        if((int)$currentUser->id === (int)$targetId){
-            $currentUser->tokens()->delete();
-            return response()->json([
-                'status' => 'success',
-                'message' => 'Your account has been deactivated and you have been logged out.'
-            ]);
-        }
-        return response()->json(['status'=> 'success',
-                                 'message'=> 'Account moved to trash (soft Deleted) successfully'
-            ]);    
-    }
-
-    //Delete admin permanently 
-    public function forceDeleteAdmin($id){
-
-        $admin = Admin::withTrashed()->find($id);
-
-        if(!$admin){
-            return response()->json(['message' => 'Admin not found'], 404);
-        } 
-
-        if(!auth('admin')->user()->isSuperAdmin()) {
-            return response()->json(['message' => 'Only Super Admin can Permanently delete accounts'], 403);
-        }
-        if ($admin->image && Storage::disk('public')->exists($admin->image)) {
-            Storage::disk('public')->delete($admin->image);
-        } 
-       $filesToDelete = [$admin->image, $admin->id_proof_path];
-        foreach ($filesToDelete as $file) {
-            if ($file && Storage::disk('private')->exists($file)) {
-                Storage::disk('private')->delete($file);
-            }
-         }
-
-        $admin->forceDelete();
-        return response()->json(['message' => 'Admin and associated data  is permanently deleted ']);
-    }
-
-    // Restore a soft-deleted admin
-    public function restoreAdmin($id){
-    
-        $admin = Admin::withTrashed()->find($id);
         if (!$admin) {
-            return response()->json(['message' => 'Admin not found'], 404);
+            return response()->json([
+                'message' => 'Admin account not found.',
+            ], 404);
         }
 
-        if (!auth('admin')->user()->isSuperAdmin()) {
-            return response()->json(['message' => 'Unauthorized. Only Super Admin can restore accounts'], 403);
+        if ($admin->isSuperAdmin()) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Super-admin accounts cannot be changed through vendor account management.',
+            ], 403);
         }
-        $admin->restore();
+
+        $status = $validated['status'];
+
+        DB::transaction(function () use ($admin, $status) {
+            $lockedAdmin = Admin::whereKey($admin->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $lockedAdmin->status = $status;
+
+            if (in_array($status, ['pending', 'suspended'], true)) {
+                $lockedAdmin->is_verified = false;
+            }
+
+            if (
+                $status === 'active' &&
+                $lockedAdmin->email_verified_at === null
+            ) {
+                $lockedAdmin->email_verified_at = now();
+            }
+
+            $lockedAdmin->save();
+        });
+
+        $admin->refresh();
+
         return response()->json([
             'status' => 'success',
-            'message' => "Admin {$admin->name} has been restored successfully. Note: Shops remain 'inactive' until manually reactivated.",
-            'admin' => new AdminResource($admin)
+            'message' => "Admin {$admin->name} is now {$status}.",
+            'approved_by' => $currentAdmin->name,
+            'data' => [
+                'admin_id' => $admin->id,
+                'status' => $admin->status,
+                'kyc_status' => $admin->kyc_status,
+                'is_verified' => $admin->is_verified,
+                'can_manage_business' => $admin->canManageBusiness(),
+            ],
         ]);
     }
 
+    /**
+     * Soft-delete an admin account.
+     *
+     * Shops are taken offline first. Accounts with active orders cannot
+     * be deleted until those orders are completed or cancelled.
+     */
+    public function deleteAdmin(Request $request, $id = null)
+    {
+        $currentAdmin = $request->user('admin');
+        $targetId = $id ?? $currentAdmin->id;
 
-// Super Admin grants or revokes business authorization
+        $admin = Admin::find($targetId);
+
+        if (!$admin) {
+            return response()->json([
+                'message' => 'Account not found.',
+            ], 404);
+        }
+
+        if (
+            $currentAdmin->isSuperAdmin() &&
+            (int) $currentAdmin->id === (int) $targetId
+        ) {
+            return response()->json([
+                'message' => 'Super admins cannot delete their own accounts.',
+            ], 403);
+        }
+
+        if (
+            !$currentAdmin->isSuperAdmin() &&
+            (int) $currentAdmin->id !== (int) $targetId
+        ) {
+            return response()->json([
+                'message' => 'Unauthorized. You cannot delete another account.',
+            ], 403);
+        }
+
+        if ($admin->isSuperAdmin()) {
+            return response()->json([
+                'message' => 'Super-admin accounts cannot be deleted through vendor account management.',
+            ], 403);
+        }
+
+        $result = DB::transaction(function () use ($admin) {
+            $lockedAdmin = Admin::whereKey($admin->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $shopIds = $lockedAdmin->shops()
+                ->lockForUpdate()
+                ->pluck('id');
+
+            // Prevent new orders while the account is being closed.
+            $lockedAdmin->shops()->update([
+                'status' => 'inactive',
+                'is_open' => false,
+            ]);
+
+            $activeFulfillmentStatuses = [
+                'pending',
+                'accepted',
+                'awaiting_customer_approval',
+                'processing',
+                'packed',
+                'ready_for_pickup',
+                'assigned',
+                'picked_up',
+                'in_transit',
+                'out_for_delivery',
+                'return_pending',
+                'returning_to_shop',
+            ];
+
+            $hasActiveOrders = $shopIds->isNotEmpty()
+                && DB::table('orders')
+                    ->whereIn('shop_id', $shopIds)
+                    ->whereNull('deleted_at')
+                    ->where(function ($query) use ($activeFulfillmentStatuses) {
+                        $query->whereIn('status', [
+                            'pending',
+                            'processing',
+                            'shipped',
+                        ])->orWhereIn(
+                            'fulfillment_status',
+                            $activeFulfillmentStatuses
+                        );
+                    })
+                    ->exists();
+
+            if ($hasActiveOrders) {
+                return [
+                    'blocked' => true,
+                    'admin' => $lockedAdmin,
+                ];
+            }
+
+            $lockedAdmin->delete();
+
+            // Revoke all active tokens after soft deletion.
+            $lockedAdmin->tokens()->delete();
+
+            return [
+                'blocked' => false,
+                'admin' => $lockedAdmin,
+            ];
+        }, 3);
+
+        if ($result['blocked']) {
+            return response()->json([
+                'status' => 'warning',
+                'message' => 'Your shops have been taken offline, but this account still has active orders. Complete or cancel those orders before deleting the account.',
+            ], 409);
+        }
+
+        return response()->json([
+            'status' => 'success',
+            'message' => 'The account has been moved to the trash. Shop and order records have been preserved.',
+        ]);
+    }
+
+    /**
+     * Permanent deletion is intentionally disabled.
+     *
+     * The database uses cascading relationships between admins, shops,
+     * and orders. Permanent deletion could destroy financial and order history.
+     */
+    public function forceDeleteAdmin($id)
+    {
+        return response()->json([
+            'status' => 'error',
+            'message' => 'Permanent admin deletion is disabled to protect shop, order, payment, and financial history. Use soft deletion instead.',
+        ], 409);
+    }
+
+    /**
+     * Restore a soft-deleted admin.
+     *
+     * Shops remain inactive until a super admin reviews and reactivates them.
+     */
+    public function restoreAdmin($id)
+    {
+        $admin = Admin::withTrashed()->find($id);
+
+        if (!$admin) {
+            return response()->json([
+                'message' => 'Admin not found.',
+            ], 404);
+        }
+
+        if (!$admin->trashed()) {
+            return response()->json([
+                'message' => 'This admin account is not deleted.',
+            ], 409);
+        }
+
+        $admin->restore();
+
+        return response()->json([
+            'status' => 'success',
+            'message' => "Admin {$admin->name} has been restored. Shops remain inactive until manually reviewed and reactivated.",
+            'admin' => new AdminResource($admin),
+        ]);
+    }
+
+    /**
+     * Grant or revoke vendor business authorization.
+     *
+     * This is separate from account status and KYC review.
+     */
     public function changeBusinessAuthorization(Request $request, $id)
     {
-        $request->validate([
-            'is_verified' => 'required|boolean',
+        $validated = $request->validate([
+            'is_verified' => ['required', 'boolean'],
         ]);
 
         $admin = Admin::findOrFail($id);
+
         if ($admin->isSuperAdmin()) {
             return response()->json([
                 'status' => 'error',
                 'message' => 'Business authorization applies to vendor accounts only.',
             ], 422);
         }
-        // Authorization can only be granted when account and KYC are approved
-        if ($request->boolean('is_verified')) {
-            if ($admin->status !== 'active' || $admin->kyc_status !== 'verified') {
-                return response()->json([
-                    'status' => 'error',
-                    'message' => 'Business authorization requires an active account and verified KYC.',
-                ], 422);
-            }
+
+        $grantAuthorization = (bool) $validated['is_verified'];
+
+        if (
+            $grantAuthorization &&
+            (
+                $admin->status !== 'active' ||
+                $admin->kyc_status !== 'verified'
+            )
+        ) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Business authorization requires an active account and verified KYC.',
+            ], 422);
         }
 
-        $admin->is_verified = $request->boolean('is_verified');
-        $admin->save();
+        DB::transaction(function () use ($admin, $grantAuthorization) {
+            $lockedAdmin = Admin::whereKey($admin->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            // Recheck eligibility after acquiring the lock.
+            if (
+                $grantAuthorization &&
+                (
+                    $lockedAdmin->status !== 'active' ||
+                    $lockedAdmin->kyc_status !== 'verified'
+                )
+            ) {
+                throw ValidationException::withMessages([
+                    'is_verified' => [
+                        'Business authorization requires an active account and verified KYC.',
+                    ],
+                ]);
+            }
+
+            $lockedAdmin->is_verified = $grantAuthorization;
+            $lockedAdmin->save();
+        }, 3);
+
+        $admin->refresh();
 
         return response()->json([
             'status' => 'success',
@@ -270,8 +466,4 @@ class AdminManagementController extends Controller
             ],
         ]);
     }
-
-
-
-
 }
