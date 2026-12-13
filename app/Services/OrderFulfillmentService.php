@@ -515,6 +515,7 @@ class OrderFulfillmentService
             });
     }
 
+   
     private function recordReduction(
         Order $order,
         OrderItem $item,
@@ -527,7 +528,13 @@ class OrderFulfillmentService
             return;
         }
 
-        if (PaymentRefund::where('reference_key', $referenceKey)->exists()) {
+        // Preserve compatibility with existing online refund records.
+        if (
+            PaymentRefund::where('reference_key', $referenceKey)->exists() ||
+            DB::table('order_financial_adjustments')
+                ->where('reference_key', $referenceKey)
+                ->exists()
+        ) {
             return;
         }
 
@@ -541,15 +548,62 @@ class OrderFulfillmentService
 
         $commissionReduction = round($amount * $rate / 100, 2);
         $vendorReduction = max(0, $amount - $commissionReduction);
+        $codReduction = 0;
+
+        $payment = null;
+
+        if ($order->payment_method !== 'cod') {
+            $allocation = PaymentAllocation::where('order_id', $order->id)
+                ->first();
+
+            $payment = $allocation
+                ? Payment::find($allocation->payment_id)
+                : Payment::where('checkout_group_id', $order->checkout_group_id)
+                    ->where('status', 'successful')
+                    ->first();
+
+            if (!$payment || $payment->status !== 'successful') {
+                throw ValidationException::withMessages([
+                    'payment' => [
+                        'The successful original payment could not be found.',
+                    ],
+                ]);
+            }
+        } else {
+            $codReduction = $amount;
+        }
+
+        // This record protects both online and COD financial adjustments.
+        // The unique reference_key prevents the same reduction being recorded twice.
+        DB::table('order_financial_adjustments')->insert([
+            'order_id' => $order->id,
+            'order_item_id' => $item->id,
+            'reference_key' => $referenceKey,
+            'quantity' => $quantity,
+            'amount' => $amount,
+            'commission_reduction' => $commissionReduction,
+            'vendor_reduction' => $vendorReduction,
+            'cod_reduction' => $codReduction,
+            'responsibility' => $responsibility,
+            'reason' => $reason,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
 
         $order->update([
             'commission_amount' => max(
                 0,
-                round((float) $order->commission_amount - $commissionReduction, 2)
+                round(
+                    (float) $order->commission_amount - $commissionReduction,
+                    2
+                )
             ),
             'vendor_earning' => max(
                 0,
-                round((float) $order->vendor_earning - $vendorReduction, 2)
+                round(
+                    (float) $order->vendor_earning - $vendorReduction,
+                    2
+                )
             ),
         ]);
 
@@ -557,26 +611,14 @@ class OrderFulfillmentService
             $order->update([
                 'cod_collectible_amount' => max(
                     0,
-                    round((float) $order->cod_collectible_amount - $amount, 2)
+                    round(
+                        (float) $order->cod_collectible_amount - $amount,
+                        2
+                    )
                 ),
             ]);
 
             return;
-        }
-
-        $allocation = PaymentAllocation::where('order_id', $order->id)
-            ->first();
-
-        $payment = $allocation
-            ? Payment::find($allocation->payment_id)
-            : Payment::where('checkout_group_id', $order->checkout_group_id)
-                ->where('status', 'successful')
-                ->first();
-
-        if (!$payment || $payment->status !== 'successful') {
-            throw ValidationException::withMessages([
-                'payment' => ['The successful original payment could not be found.'],
-            ]);
         }
 
         PaymentRefund::create([
@@ -593,6 +635,7 @@ class OrderFulfillmentService
             'requested_at' => now(),
         ]);
     }
+
 
     private function refreshOrderState(Order $order): void
     {

@@ -51,6 +51,7 @@ class DeliveryController extends Controller
         ]);
     }
 
+    
     public function verifyOtp(
         Request $request,
         int $id,
@@ -58,17 +59,34 @@ class DeliveryController extends Controller
     ): JsonResponse {
         $data = $request->validate([
             'otp' => ['required', 'digits:6'],
+
+            'items' => ['required', 'array', 'min:1'],
+            'items.*.order_item_id' => ['required', 'integer', 'distinct'],
+            'items.*.delivered_quantity' => ['required', 'integer', 'min:0'],
+
+            'items.*.failure_reason' => [
+                'nullable',
+                'string',
+                'max:1000',
+            ],
+
+            'items.*.responsibility' => [
+                'nullable',
+                'in:shop,customer,platform,delivery_provider',
+            ],
         ]);
 
         return response()->json([
-            'message' => 'Delivery verified successfully.',
+            'message' => 'Delivery quantities recorded.',
             'data' => $service->verifyOtp(
                 Delivery::findOrFail($id),
                 $data['otp'],
+                $data['items'],
                 $request->user('admin')
             ),
         ]);
     }
+
 
     public function failedAttempt(
         Request $request,

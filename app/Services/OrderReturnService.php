@@ -151,6 +151,7 @@ class OrderReturnService
      * Automatically create the inspection record after a failed delivery
      * parcel has physically returned to the shop.
      */
+    
     public function createDeliveryFailureReturn(
         Order $order,
         string $responsibility
@@ -174,7 +175,7 @@ class OrderReturnService
                 'order_id' => $order->id,
                 'customer_id' => $order->user_id,
                 'reason' => 'delivery_failed',
-                'customer_note' => 'Parcel returned to shop after two failed delivery attempts.',
+                'customer_note' => 'Undelivered quantities returned to the shop.',
                 'status' => 'collected',
                 'platform_decision' => 'approved',
                 'responsibility' => $responsibility,
@@ -183,26 +184,36 @@ class OrderReturnService
             ]);
 
             foreach ($order->orderItems as $item) {
-                $quantity = max(
-                    0,
-                    (int) $item->accepted_quantity
-                    - (int) $item->delivered_quantity
-                );
+                $quantity = (int) $item->delivery_failure_quantity;
+
+                if ($quantity < 1) {
+                    $quantity = max(
+                        0,
+                        (int) $item->accepted_quantity -
+                        (int) $item->delivered_quantity
+                    );
+                }
 
                 if ($quantity < 1) {
                     continue;
                 }
 
+                $itemResponsibility =
+                    $item->delivery_failure_responsibility ?? $responsibility;
+
                 $return->items()->create([
                     'order_item_id' => $item->id,
                     'requested_quantity' => $quantity,
                     'approved_quantity' => $quantity,
+                    'responsibility' => $itemResponsibility,
                 ]);
             }
 
             if (!$return->items()->exists()) {
                 $order->update([
-                    'status' => 'cancelled',
+                    'status' => $order->payment_status === 'paid'
+                        ? 'returned'
+                        : 'cancelled',
                     'fulfillment_status' => 'cancelled',
                     'fulfillment_completed_at' => now(),
                 ]);
@@ -211,6 +222,7 @@ class OrderReturnService
             return $return->load('items.orderItem');
         }, 3);
     }
+
 
     public function shopRespond(
         OrderReturn $return,
@@ -452,7 +464,7 @@ class OrderReturnService
                     'restocked_quantity' => $restocked,
                     'refund_amount' => $refund,
                 ]);
-
+                $responsibility = $returnItem->responsibility ?? $return->responsibility;
                 if ($refund > 0 && $payment) {
                     $reference = "return-{$return->id}-item-{$returnItem->id}";
 
@@ -466,7 +478,7 @@ class OrderReturnService
                             'payment_id' => $payment->id,
                             'order_id' => $order->id,
                             'order_item_id' => $item->id,
-                            'responsibility' => $return->responsibility,
+                            'responsibility' => $responsibility,
                             'reference_key' => $reference,
                             'amount' => $refund,
                             'reason' => 'Approved customer return after inspection',
@@ -478,7 +490,7 @@ class OrderReturnService
                             'requested_at' => now(),
                         ]);
 
-                        if ($return->responsibility === 'shop') {
+                        if ($responsibility === 'shop') {
                             app(OrderSettlementService::class)
                                 ->reverseVendorEarningForReturn(
                                     $order,

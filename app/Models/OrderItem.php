@@ -36,6 +36,10 @@ class OrderItem extends Model
         'shop_cancellation_status',
         'shop_cancellation_requested_at',
         'shop_cancellation_reviewed_at',
+        'delivery_failure_quantity',
+        'delivery_failure_reason',
+        'delivery_failure_responsibility',
+        'delivery_failure_status',
     ];
 
     protected $casts = [
@@ -45,6 +49,7 @@ class OrderItem extends Model
         'delivered_quantity' => 'integer',
         'returned_quantity' => 'integer',
         'shop_cancellation_quantity' => 'integer',
+        'delivery_failure_quantity' => 'integer',
         'unit_price' => 'decimal:2',
         'total_item_price' => 'decimal:2',
         'commission_rate' => 'decimal:4',

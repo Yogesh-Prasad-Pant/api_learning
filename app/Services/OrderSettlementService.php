@@ -50,23 +50,32 @@ class OrderSettlementService
         }, 3);
     }
 
-    /**
-     * Reverse the vendor's share for a shop-responsible customer return.
-     * Inventory restoration is handled separately by StockAdjustmentService.
-     */
     public function reverseVendorEarningForReturn(
         Order $order,
         OrderItem $item,
-        int $quantity
+        int $quantity,
+        string $referenceKey
     ): void {
         if ($quantity < 1) {
             return;
         }
 
-        DB::transaction(function () use ($order, $item, $quantity) {
+        DB::transaction(function () use (
+            $order,
+            $item,
+            $quantity,
+            $referenceKey
+        ) {
             $lockedOrder = Order::whereKey($order->id)
                 ->lockForUpdate()
                 ->firstOrFail();
+
+            if (DB::table('order_financial_adjustments')
+                ->where('reference_key', $referenceKey)
+                ->exists()
+            ) {
+                return;
+            }
 
             $amount = round(
                 (float) $item->unit_price * $quantity,
@@ -81,6 +90,21 @@ class OrderSettlementService
 
             $commission = round($amount * $rate / 100, 2);
             $vendorShare = max(0, $amount - $commission);
+
+            DB::table('order_financial_adjustments')->insert([
+                'order_id' => $lockedOrder->id,
+                'order_item_id' => $item->id,
+                'reference_key' => $referenceKey,
+                'quantity' => $quantity,
+                'amount' => $amount,
+                'commission_reduction' => $commission,
+                'vendor_reduction' => $vendorShare,
+                'cod_reduction' => 0,
+                'responsibility' => 'shop',
+                'reason' => 'Approved shop-responsible return',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
 
             if ($lockedOrder->is_credited) {
                 $shop = Shop::whereKey($lockedOrder->shop_id)
@@ -97,20 +121,22 @@ class OrderSettlementService
             $lockedOrder->update([
                 'commission_amount' => max(
                     0,
-                    round((float) $lockedOrder->commission_amount - $commission, 2)
+                    round(
+                        (float) $lockedOrder->commission_amount - $commission,
+                        2
+                    )
                 ),
                 'vendor_earning' => max(
                     0,
-                    round((float) $lockedOrder->vendor_earning - $vendorShare, 2)
+                    round(
+                        (float) $lockedOrder->vendor_earning - $vendorShare,
+                        2
+                    )
                 ),
             ]);
         }, 3);
     }
 
-    /**
-     * Full financial reversal only.
-     * Never restore inventory here; inspected returns own inventory restoration.
-     */
     public function refundOrder(Order $order): void
     {
         DB::transaction(function () use ($order) {
@@ -118,22 +144,27 @@ class OrderSettlementService
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            if ($lockedOrder->is_credited) {
-                $shop = Shop::whereKey($lockedOrder->shop_id)
-                    ->lockForUpdate()
-                    ->first();
+            if (
+                !$lockedOrder->is_credited ||
+                $lockedOrder->payment_status === 'refunded'
+            ) {
+                return;
+            }
 
-                if ($shop) {
-                    $earning = max(
-                        0,
-                        (float) $lockedOrder->vendor_earning
-                    );
+            $shop = Shop::whereKey($lockedOrder->shop_id)
+                ->lockForUpdate()
+                ->first();
 
-                    $shop->decrement('balance', $earning);
+            if ($shop) {
+                $earning = max(
+                    0,
+                    (float) $lockedOrder->vendor_earning
+                );
 
-                    if (Schema::hasColumn('shops', 'total_earnings')) {
-                        $shop->decrement('total_earnings', $earning);
-                    }
+                $shop->decrement('balance', $earning);
+
+                if (Schema::hasColumn('shops', 'total_earnings')) {
+                    $shop->decrement('total_earnings', $earning);
                 }
             }
 

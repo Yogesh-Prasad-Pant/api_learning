@@ -9,6 +9,10 @@ use App\Models\OrderReturnPhoto;
 use App\Services\OrderReturnService;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use App\Notifications\OrderReturnRequestedNotification;
+use Throwable;
 
 class OrderReturnController extends Controller
 {
@@ -49,22 +53,57 @@ class OrderReturnController extends Controller
         );
 
         foreach ($request->file('photos', []) as $photo) {
-            $path = $photo->store('order-returns', 'public');
+           $storedPaths = [];
 
-            OrderReturnPhoto::create([
-                'order_return_id' => $return->id,
-                'uploaded_by_user_id' => $request->user()->id,
-                'path' => $path,
-                'mime_type' => $photo->getMimeType(),
-            ]);
+        try {
+            foreach ($request->file('photos', []) as $photo) {
+                $path = $photo->store('order-returns', 'public');
+
+                if (!$path) {
+                    throw new \RuntimeException('Return photo upload failed.');
+                }
+
+                $storedPaths[] = [
+                    'path' => $path,
+                    'mime_type' => $photo->getMimeType(),
+                ];
+            }
+
+            DB::transaction(function () use (
+                $return,
+                $storedPaths,
+                $request
+            ) {
+                foreach ($storedPaths as $photo) {
+                    OrderReturnPhoto::create([
+                        'order_return_id' => $return->id,
+                        'uploaded_by_user_id' => $request->user()->id,
+                        'path' => $photo['path'],
+                        'mime_type' => $photo['mime_type'],
+                    ]);
+                }
+            });
+        } catch (Throwable $e) {
+            Storage::disk('public')->delete(
+                array_column($storedPaths, 'path')
+            );
+
+            $return->delete();
+
+            throw $e;
         }
+
+        $order->load('shop.owner');
+        $order->shop?->owner?->notify(
+            new OrderReturnRequestedNotification($return)
+        );
 
         return response()->json([
             'message' => 'Return request submitted for review.',
             'data' => $return->fresh(['items.orderItem', 'photos']),
         ], 201);
     }
-
+    
     public function show(Request $request, int $id): JsonResponse
     {
         return response()->json([

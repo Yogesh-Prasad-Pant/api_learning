@@ -125,12 +125,19 @@ class DeliveryService
         return $result['delivery'];
     }
 
+   
     public function verifyOtp(
         Delivery $delivery,
         string $otp,
+        array $items,
         Admin $actor
     ): Delivery {
-        $result = DB::transaction(function () use ($delivery, $otp, $actor) {
+        $result = DB::transaction(function () use (
+            $delivery,
+            $otp,
+            $items,
+            $actor
+        ) {
             $delivery = Delivery::whereKey($delivery->id)
                 ->lockForUpdate()
                 ->firstOrFail();
@@ -141,17 +148,23 @@ class DeliveryService
                 !$delivery->otp_expires_at ||
                 $delivery->otp_expires_at->isPast()
             ) {
-                return ['error' => 'The delivery OTP is missing or expired.'];
+                throw ValidationException::withMessages([
+                    'otp' => ['The delivery OTP is missing or expired.'],
+                ]);
             }
 
             if ($delivery->otp_attempts >= 5) {
-                return ['error' => 'The OTP attempt limit has been reached.'];
+                throw ValidationException::withMessages([
+                    'otp' => ['The OTP attempt limit has been reached.'],
+                ]);
             }
 
             if (!Hash::check($otp, $delivery->otp_hash)) {
                 $delivery->increment('otp_attempts');
 
-                return ['error' => 'The delivery OTP is incorrect.'];
+                throw ValidationException::withMessages([
+                    'otp' => ['The delivery OTP is incorrect.'],
+                ]);
             }
 
             $order = Order::with(['orderItems', 'user'])
@@ -167,25 +180,101 @@ class DeliveryService
                 ]);
             }
 
-            $accepted = (int) $order->orderItems->sum('accepted_quantity');
+            $seen = [];
+            $totalDelivered = 0;
+            $totalFailed = 0;
+            $failedValue = 0;
 
-            if ($accepted < 1) {
+            foreach ($items as $row) {
+                $item = $order->orderItems->firstWhere(
+                    'id',
+                    $row['order_item_id']
+                );
+
+                if (!$item || isset($seen[$item->id])) {
+                    throw ValidationException::withMessages([
+                        'items' => ['An order item is invalid or duplicated.'],
+                    ]);
+                }
+
+                $seen[$item->id] = true;
+
+                $accepted = (int) $item->accepted_quantity;
+                $delivered = (int) $row['delivered_quantity'];
+
+                if (
+                    $delivered < 0 ||
+                    $delivered > $accepted ||
+                    $item->delivered_quantity > 0
+                ) {
+                    throw ValidationException::withMessages([
+                        'items' => ['A delivered quantity is invalid.'],
+                    ]);
+                }
+
+                $failed = $accepted - $delivered;
+
+                if ($failed > 0) {
+                    if (
+                        empty($row['failure_reason']) ||
+                        empty($row['responsibility']) ||
+                        !in_array($row['responsibility'], [
+                            'shop',
+                            'customer',
+                            'platform',
+                            'delivery_provider',
+                        ], true)
+                    ) {
+                        throw ValidationException::withMessages([
+                            'items' => [
+                                'Failure reason and responsibility are required for undelivered quantities.',
+                            ],
+                        ]);
+                    }
+                }
+
+                $item->update([
+                    'delivered_quantity' => $delivered,
+                    'delivery_failure_quantity' => $failed,
+                    'delivery_failure_reason' => $failed > 0
+                        ? $row['failure_reason']
+                        : null,
+                    'delivery_failure_responsibility' => $failed > 0
+                        ? $row['responsibility']
+                        : null,
+                    'delivery_failure_status' => $failed > 0
+                        ? 'return_pending'
+                        : 'none',
+                    'fulfillment_status' => $failed > 0
+                        ? ($delivered > 0 ? 'partially_delivered' : 'return_pending')
+                        : 'delivered',
+                ]);
+
+                $totalDelivered += $delivered;
+                $totalFailed += $failed;
+                $failedValue += $failed * (float) $item->unit_price;
+            }
+
+            if (count($seen) !== $order->orderItems->count()) {
                 throw ValidationException::withMessages([
-                    'order' => ['There are no accepted quantities to deliver.'],
+                    'items' => ['A delivery quantity is required for every order item.'],
                 ]);
             }
 
-            foreach ($order->orderItems as $item) {
-                if ($item->accepted_quantity > $item->delivered_quantity) {
-                    $item->update([
-                        'delivered_quantity' => $item->accepted_quantity,
-                        'fulfillment_status' => 'delivered',
-                    ]);
-                }
+            if ($totalDelivered < 1) {
+                throw ValidationException::withMessages([
+                    'items' => ['At least one item quantity must be delivered.'],
+                ]);
             }
 
+            $oldStatus = $delivery->status;
+
+            $newDeliveryStatus = $totalFailed > 0
+                ? 'returning_to_shop'
+                : 'delivered';
+
             $delivery->update([
-                'status' => 'delivered',
+                'status' => $newDeliveryStatus,
                 'delivered_at' => now(),
                 'otp_hash' => null,
                 'otp_expires_at' => null,
@@ -193,56 +282,81 @@ class DeliveryService
 
             $this->event(
                 $delivery,
-                'out_for_delivery',
-                'delivered',
+                $oldStatus,
+                $newDeliveryStatus,
                 $actor,
-                'Delivery OTP verified.'
+                $totalFailed > 0
+                    ? 'Partial delivery confirmed. Remaining quantities must return to the shop.'
+                    : 'Delivery OTP verified.'
             );
 
-            $order->update([
-                'status' => 'delivered',
-                'fulfillment_status' => 'delivered',
-                'delivered_at' => now(),
-                'customer_received_at' => now(),
-                'fulfillment_completed_at' => now(),
-            ]);
-
             if ($order->payment_method === 'cod') {
-                $payment = Payment::firstOrCreate(
-                    [
-                        'transaction_code' => 'COD-' . $order->order_number,
-                        'payment_method' => 'cod',
-                    ],
-                    [
-                        'order_id' => $order->id,
-                        'checkout_group_id' => $order->checkout_group_id,
-                        'amount' => $order->cod_collectible_amount
-                            ?? $order->total_price,
-                        'status' => 'successful',
-                        'raw_response' => [
-                            'confirmed_at_delivery' => true,
-                        ],
-                    ]
-                );
-
-                PaymentAllocation::firstOrCreate(
-                    [
-                        'payment_id' => $payment->id,
-                        'order_id' => $order->id,
-                    ],
-                    [
-                        'amount' => $payment->amount,
-                    ]
+                $codAmount = max(
+                    0,
+                    round(
+                        (float) $order->cod_collectible_amount - $failedValue,
+                        2
+                    )
                 );
 
                 $order->update([
-                    'payment_status' => 'paid',
+                    'cod_collectible_amount' => $codAmount,
                 ]);
+
+                if ($codAmount > 0) {
+                    $payment = Payment::firstOrCreate(
+                        [
+                            'transaction_code' => 'COD-' . $order->order_number,
+                            'payment_method' => 'cod',
+                        ],
+                        [
+                            'order_id' => $order->id,
+                            'checkout_group_id' => $order->checkout_group_id,
+                            'amount' => $codAmount,
+                            'status' => 'successful',
+                            'raw_response' => [
+                                'confirmed_at_delivery' => true,
+                            ],
+                        ]
+                    );
+
+                    PaymentAllocation::firstOrCreate(
+                        [
+                            'payment_id' => $payment->id,
+                            'order_id' => $order->id,
+                        ],
+                        [
+                            'amount' => $payment->amount,
+                        ]
+                    );
+
+                    $order->update([
+                        'payment_status' => 'paid',
+                    ]);
+                }
             }
 
-            app(OrderSettlementService::class)->settleOrder(
-                $order->fresh()
-            );
+            if ($totalFailed > 0) {
+                $order->update([
+                    'status' => 'processing',
+                    'fulfillment_status' => 'return_pending',
+                    'delivered_at' => now(),
+                    'customer_received_at' => now(),
+                    'fulfillment_completed_at' => null,
+                ]);
+            } else {
+                $order->update([
+                    'status' => 'delivered',
+                    'fulfillment_status' => 'delivered',
+                    'delivered_at' => now(),
+                    'customer_received_at' => now(),
+                    'fulfillment_completed_at' => now(),
+                ]);
+
+                app(OrderSettlementService::class)->settleOrder(
+                    $order->fresh()
+                );
+            }
 
             return [
                 'delivery' => $delivery->fresh(['events', 'order']),
@@ -250,18 +364,13 @@ class DeliveryService
             ];
         }, 3);
 
-        if (isset($result['error'])) {
-            throw ValidationException::withMessages([
-                'otp' => [$result['error']],
-            ]);
-        }
-
         $result['user']?->notify(
             new DeliveryStatusNotification($result['delivery'])
         );
 
         return $result['delivery'];
     }
+
 
     public function recordFailedAttempt(
         Delivery $delivery,
@@ -386,10 +495,9 @@ class DeliveryService
                     'delivery' => ['This parcel is not returning to the shop.'],
                 ]);
             }
-
             $attempt = DeliveryAttempt::where('delivery_id', $delivery->id)
                 ->orderByDesc('attempt_number')
-                ->firstOrFail();
+                ->first();
 
             $delivery->update([
                 'status' => 'returned_to_shop',
@@ -406,7 +514,7 @@ class DeliveryService
 
             app(OrderReturnService::class)->createDeliveryFailureReturn(
                 $delivery->order,
-                $attempt->responsibility ?? 'delivery_provider'
+                $attempt?->responsibility ?? 'delivery_provider'
             );
 
             $delivery->load('order.user');
