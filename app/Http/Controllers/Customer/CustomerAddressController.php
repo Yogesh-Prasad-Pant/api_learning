@@ -4,32 +4,30 @@ namespace App\Http\Controllers\Customer;
 
 use App\Http\Controllers\Controller;
 use App\Models\CustomerAddress;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Http\JsonResponse;
-use Illuminate\Support\Facades\Log;
 
 class CustomerAddressController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
-        
-        // Auth middleware guarantees $request->user() is valid here
-        $Addresses = null;
-            try {
-                $Addresses = $request->user()->addresses()->latest()->get();
-            } catch (\Throwable $e) {
-                $Addresses = null;
-            }
+        $addresses = $request->user()
+            ->addresses()
+            ->latest()
+            ->get();
+
         return response()->json([
-            'status'  => true,
-            'message' => $Addresses? 'Addresses retrieved successfully.' : 'No addresses found.',
-            'data'    => $Addresses,
-        ], 200);
+            'status' => true,
+            'message' => $addresses->isEmpty()
+                ? 'No addresses found.'
+                : 'Addresses retrieved successfully.',
+            'data' => $addresses,
+        ]);
     }
-    public function store(Request $request)
+
+    public function store(Request $request): JsonResponse
     {
-        
         $validated = $request->validate([
             'full_name' => 'required|string|max:255',
             'phone' => 'required|string|max:20',
@@ -43,34 +41,29 @@ class CustomerAddressController extends Controller
         ]);
 
         $user = $request->user();
-        try{
-            $address = DB::transaction(function () use ($user, $validated) {
-                $isFirstAddress = $user->addresses()->count() === 0;
-                $shouldBeDefault = !empty($validated['is_default']) || $isFirstAddress;
 
-                if ($shouldBeDefault && !$isFirstAddress) {
-                    // Unset all existing defaults for this user
-                    $user->addresses()->update(['is_default' => false]);
-                }
+        $address = DB::transaction(function () use ($user, $validated) {
+            // Lock the customer row to serialize default-address changes.
+            $user->newQuery()
+                ->whereKey($user->getKey())
+                ->lockForUpdate()
+                ->firstOrFail();
 
-                // Force is_default to true if it should be default
-                $validated['is_default'] = $shouldBeDefault;
+            $isFirstAddress = !$user->addresses()->exists();
 
-                return $user->addresses()->create($validated);
-            });
-        }
-        catch (\Throwable $e) {
-            Log::error('Address creation failed: ' . $e->getMessage(), [
-                'user_id' => $user->id,
-                'trace'   => $e->getTraceAsString(),
-            ]);
-            return response()->json([
-                'status'  => false,
-                'message' => $e->getMessage(),
-                'file'    => $e->getFile(),
-                'line'    => $e->getLine()
-            ], 500);
-        }
+            $shouldBeDefault = $isFirstAddress
+                || ($validated['is_default'] ?? false);
+
+            if ($shouldBeDefault) {
+                $user->addresses()->update([
+                    'is_default' => false,
+                ]);
+            }
+
+            $validated['is_default'] = $shouldBeDefault;
+
+            return $user->addresses()->create($validated);
+        });
 
         return response()->json([
             'status' => true,
@@ -78,10 +71,37 @@ class CustomerAddressController extends Controller
             'data' => $address,
         ], 201);
     }
-    public function update(Request $request, CustomerAddress $customerAddress)
-    {
-        if ($customerAddress->user_id !== $request->user()->id) {
-            return response()->json(['status' => false, 'message' => 'Unauthorized action.'], 403);
+
+    public function show(
+        Request $request,
+        CustomerAddress $customerAddress
+    ): JsonResponse {
+        $address = $this->getOwnedAddress($request, $customerAddress);
+
+        if (!$address) {
+            return response()->json([
+                'status' => false,
+                'message' => 'Unauthorized action.',
+            ], 403);
+        }
+
+        return response()->json([
+            'status' => true,
+            'data' => $address,
+        ]);
+    }
+
+    public function update(
+        Request $request,
+        CustomerAddress $customerAddress
+    ): JsonResponse {
+        $address = $this->getOwnedAddress($request, $customerAddress);
+
+        if (!$address) {
+            return response()->json([
+                'status' => false,
+                'message' => 'Unauthorized action.',
+            ], 403);
         }
 
         $validated = $request->validate([
@@ -93,32 +113,56 @@ class CustomerAddressController extends Controller
             'state' => 'nullable|string|max:100',
             'postal_code' => 'nullable|string|max:20',
             'country' => 'nullable|string|max:100',
-            'is_default' => 'nullable|boolean',
+            'is_default' => 'sometimes|boolean',
         ]);
 
-        DB::transaction(function () use ($request, $customerAddress, $validated) {
-            if (!empty($validated['is_default'])) {
-                $request->user()->addresses()->where('id', '!=', $customerAddress->id)->update(['is_default' => false]);
+        DB::transaction(function () use (
+            $request,
+            $address,
+            $validated
+        ) {
+            if (($validated['is_default'] ?? false) === true) {
+                $request->user()->addresses()->update([
+                    'is_default' => false,
+                ]);
             }
 
-            $customerAddress->update($validated);
+            $address->update($validated);
         });
 
         return response()->json([
             'status' => true,
             'message' => 'Address updated successfully.',
-            'data' => $customerAddress->fresh(),
+            'data' => $address->fresh(),
         ]);
     }
-    public function setDefault(Request $request, CustomerAddress $customerAddress)
-    {
-        if ($customerAddress->user_id !== $request->user()->id) {
-            return response()->json(['status' => false, 'message' => 'Unauthorized action.'], 403);
+
+    public function setDefault(
+        Request $request,
+        CustomerAddress $customerAddress
+    ): JsonResponse {
+        $address = $this->getOwnedAddress($request, $customerAddress);
+
+        if (!$address) {
+            return response()->json([
+                'status' => false,
+                'message' => 'Unauthorized action.',
+            ], 403);
         }
 
-        DB::transaction(function () use ($request, $customerAddress) {
-            $request->user()->addresses()->update(['is_default' => false]);
-            $customerAddress->update(['is_default' => true]);
+        DB::transaction(function () use ($request, $address) {
+            $request->user()->newQuery()
+                ->whereKey($request->user()->getKey())
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $request->user()->addresses()->update([
+                'is_default' => false,
+            ]);
+
+            $address->update([
+                'is_default' => true,
+            ]);
         });
 
         return response()->json([
@@ -127,33 +171,56 @@ class CustomerAddressController extends Controller
         ]);
     }
 
-    public function destroy(Request $request, CustomerAddress $customerAddress)
-    {
-        if ($customerAddress->user_id !== $request->user()->id) {
-            return response()->json(['status' => false, 'message' => 'Unauthorized action.'], 403);
+    public function destroy(
+        Request $request,
+        CustomerAddress $customerAddress
+    ): JsonResponse {
+        $address = $this->getOwnedAddress($request, $customerAddress);
+
+        if (!$address) {
+            return response()->json([
+                'status' => false,
+                'message' => 'Unauthorized action.',
+            ], 403);
         }
-        $wasDefault = $customerAddress->is_default;
-        $customerAddress->delete();
-        if ($wasDefault) {
-            $nextAddress = $request->user()->addresses()->first();
-            if ($nextAddress) {
-                $nextAddress->update(['is_default' => true]);
+
+        DB::transaction(function () use ($request, $address) {
+            $request->user()->newQuery()
+                ->whereKey($request->user()->getKey())
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $wasDefault = $address->is_default;
+
+            $address->delete();
+
+            if ($wasDefault) {
+                $nextAddress = $request->user()
+                    ->addresses()
+                    ->orderBy('id')
+                    ->first();
+
+                if ($nextAddress) {
+                    $nextAddress->update([
+                        'is_default' => true,
+                    ]);
+                }
             }
-        }
+        });
+
         return response()->json([
             'status' => true,
             'message' => 'Address deleted successfully.',
         ]);
     }
-    public function show(Request $request, CustomerAddress $customerAddress): JsonResponse
-    {
-        if ($customerAddress->user_id !== $request->user()->id) {
-            return response()->json(['status' => false, 'message' => 'Unauthorized action.'], 403);
-        }
 
-        return response()->json([
-            'status' => true,
-            'data'   => $customerAddress,
-        ]);
+    private function getOwnedAddress(
+        Request $request,
+        CustomerAddress $customerAddress
+    ): ?CustomerAddress {
+        return $request->user()
+            ->addresses()
+            ->whereKey($customerAddress->getKey())
+            ->first();
     }
 }
