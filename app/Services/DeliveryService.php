@@ -513,10 +513,13 @@ class DeliveryService
                 ->distinct()
                 ->pluck('delivery_failure_responsibility');
 
-            $responsibility = $attempt?->responsibility
-                ?? ($itemResponsibilities->count() === 1
-                    ? $itemResponsibilities->first()
-                    : null);
+            $responsibility = $itemResponsibilities->count() === 1
+                ? $itemResponsibilities->first()
+                : (
+                    $itemResponsibilities->isEmpty()
+                        ? $attempt?->responsibility
+                        : null
+                );
 
             $oldStatus = $delivery->status;
 
