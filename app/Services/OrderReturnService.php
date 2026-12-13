@@ -430,7 +430,10 @@ class OrderReturnService
 
             $payment = null;
 
-            if ($order->payment_status === 'paid') {
+            if (
+                $order->payment_method === 'online' &&
+                $order->payment_status === 'paid'
+            ) {
                 $allocation = PaymentAllocation::where(
                     'order_id',
                     $order->id
@@ -555,9 +558,13 @@ class OrderReturnService
                     $return->reason === 'delivery_failed' &&
                     $order->payment_method === 'cod';
 
+                $canCreateRefund = $order->payment_method === 'cod'
+                    ? $order->payment_status === 'paid'
+                    : $payment !== null;
+
                 if (
                     $refund > 0 &&
-                    $payment &&
+                    $canCreateRefund &&
                     !$isUnpaidCodDeliveryFailure
                 ) {
                     $existingRefund = PaymentRefund::where(
@@ -567,7 +574,7 @@ class OrderReturnService
 
                     if (!$existingRefund) {
                         PaymentRefund::create([
-                            'payment_id' => $payment->id,
+                            'payment_id' => $payment?->id,
                             'order_id' => $order->id,
                             'order_item_id' => $item->id,
                             'responsibility' => $responsibility,
@@ -577,7 +584,9 @@ class OrderReturnService
                             'recipient' => 'customer',
 
                             // Use the actual provider from the original payment.
-                            'destination' => $payment->payment_method,
+                            'destination' => $order->payment_method === 'cod'
+                            ? 'manual_cod'
+                            : $payment->payment_method,
 
                             'status' => 'pending',
                             'requested_at' => now(),
