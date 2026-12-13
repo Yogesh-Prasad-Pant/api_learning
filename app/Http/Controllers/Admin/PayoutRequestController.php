@@ -3,148 +3,267 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\Admin;
 use App\Models\PayoutRequest;
 use App\Models\Shop;
+use App\Notifications\PayoutRequestedNotification;
+use App\Notifications\PayoutStatusNotification;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Validation\ValidationException;
-use App\Notifications\PayoutStatusNotification;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Validation\ValidationException;
 
 class PayoutRequestController extends Controller
 {
     /**
      * List payout requests.
-     * - Vendors: See only payouts for their active shop (via HasShopScope).
-     * - Superadmin: Sees all payouts across the platform (or filtered by status).
+     *
+     * Vendors see their active shop's requests.
+     * Super admins can see platform-wide requests.
      */
     public function index(Request $request): JsonResponse
     {
-        $status = $request->query('status');
-        $activeShop = $request->get('active_shop');
+        $validated = $request->validate([
+            'status' => [
+                'sometimes',
+                'nullable',
+                'in:pending,approved,rejected,completed',
+            ],
+        ]);
+
+        $activeShop = $request->input('active_shop');
 
         $payouts = PayoutRequest::forShop()
             ->with('shop:id,shop_name,admin_id')
-            ->when($status, fn ($query) => $query->where('status', $status))
+            ->when(
+                $validated['status'] ?? null,
+                fn ($query, $status) => $query->where('status', $status)
+            )
             ->latest()
             ->paginate(15);
 
         return response()->json([
-            'shop_balance' => $activeShop?->balance,
-            'payouts'      => $payouts,
+            'shop_balance' => $activeShop instanceof Shop
+                ? $activeShop->balance
+                : null,
+            'payouts' => $payouts,
         ]);
     }
 
     /**
      * Vendor submits a payout request.
-     * Deducts balance immediately into a pending state to avoid double-withdrawal.
+     *
+     * The requested amount is deducted from the available
+     * shop balance immediately and remains reserved.
      */
     public function store(Request $request): JsonResponse
     {
-        /** @var \App\Models\Shop $activeShop */
-        $activeShop = $request->get('active_shop');
+        $activeShop = $request->input('active_shop');
 
-        if (! $activeShop) {
+        if (! ($activeShop instanceof Shop)) {
             throw ValidationException::withMessages([
-                'shop' => ['No active shop context found to process payout.'],
+                'shop' => ['No valid active shop context found.'],
             ]);
         }
 
         $validated = $request->validate([
-            'amount'          => ['required', 'numeric', 'min:100'],
-            'payment_method'  => ['required', 'string', 'in:ESEWA,KHALTI,BANK_TRANSFER'],
-            'payment_details' => ['required', 'array'],
+            'amount' => [
+                'required',
+                'numeric',
+                'decimal:0,2',
+                'min:100',
+            ],
+            'payment_method' => [
+                'required',
+                'string',
+                'in:ESEWA,KHALTI,BANK_TRANSFER',
+            ],
+            'payment_details' => [
+                'required',
+                'array',
+                'min:1',
+            ],
         ]);
 
         return DB::transaction(function () use ($activeShop, $validated) {
-            // Lock shop row to safely verify balance
-            $shop = Shop::where('id', $activeShop->id)->lockForUpdate()->first();
+            // Lock the shop to prevent concurrent balance changes.
+            $shop = Shop::query()
+                ->whereKey($activeShop->id)
+                ->lockForUpdate()
+                ->firstOrFail();
 
-            if ($validated['amount'] > $shop->balance) {
+            $amount = (float) $validated['amount'];
+
+            if ($amount > (float) $shop->balance) {
                 throw ValidationException::withMessages([
-                    'amount' => ["Requested amount exceeds your available shop balance of Rs. {$shop->balance}"],
+                    'amount' => [
+                        "Requested amount exceeds your available shop balance of Rs. {$shop->balance}.",
+                    ],
                 ]);
             }
 
-            // Prevent duplicate pending requests for the same shop
-            $hasPending = PayoutRequest::forShop()
+            // Preserve the existing rule: one pending request per shop.
+            $hasPending = PayoutRequest::query()
+                ->where('shop_id', $shop->id)
                 ->where('status', 'pending')
                 ->exists();
 
             if ($hasPending) {
                 throw ValidationException::withMessages([
-                    'payout' => ['You already have a pending payout request under review.'],
+                    'payout' => [
+                        'You already have a pending payout request under review.',
+                    ],
                 ]);
             }
 
-            // Reserve funds immediately upon request
-            $shop->decrement('balance', $validated['amount']);
+            // Reserve the requested funds immediately.
+            $shop->decrement('balance', $amount);
 
             $payout = PayoutRequest::create([
-                'shop_id'         => $shop->id,
-                'amount'          => $validated['amount'],
-                'payment_method'  => $validated['payment_method'],
+                'shop_id' => $shop->id,
+                'amount' => $amount,
+                'payment_method' => $validated['payment_method'],
                 'payment_details' => $validated['payment_details'],
-                'status'          => 'pending',
+                'status' => 'pending',
             ]);
-            
-             $superAdmin = User::where('role', 'superadmin')->first();
-            if ($superAdmin) {
-                $superAdmin->notify(new PayoutRequestedNotification($payoutRequest));
-            }
+
+            $payoutId = $payout->id;
+
+            // Notify super admins only after the transaction commits.
+            DB::afterCommit(function () use ($payoutId) {
+                $payout = PayoutRequest::with('shop')->find($payoutId);
+
+                if (! $payout) {
+                    return;
+                }
+
+                $superAdmins = Admin::query()
+                    ->where('role', Admin::ROLE_SUPER_ADMIN)
+                    ->get();
+
+                if ($superAdmins->isNotEmpty()) {
+                    Notification::send(
+                        $superAdmins,
+                        new PayoutRequestedNotification($payout)
+                    );
+                }
+            });
+
             return response()->json([
-                'message'     => 'Payout request submitted successfully.',
+                'message' => 'Payout request submitted successfully.',
                 'new_balance' => $shop->fresh()->balance,
-                'payout'      => $payout,
+                'payout' => $payout->load('shop'),
             ], 201);
         });
     }
 
     /**
-     * Update payout request status (Superadmin Action).
+     * Super admin reviews and updates a payout request.
+     *
+     * Allowed transitions:
+     * pending  -> approved
+     * pending  -> rejected
+     * approved -> completed
+     * approved -> rejected
      */
     public function updateStatus(Request $request, int $id): JsonResponse
     {
         $validated = $request->validate([
-            'status'     => ['required', 'string', 'in:approved,rejected,completed'],
-            'admin_note' => ['nullable', 'string', 'max:500'],
+            'status' => [
+                'required',
+                'string',
+                'in:approved,rejected,completed',
+            ],
+            'admin_note' => [
+                'nullable',
+                'string',
+                'max:500',
+            ],
         ]);
 
         return DB::transaction(function () use ($id, $validated) {
-            $payout = PayoutRequest::with('shop')->lockForUpdate()->findOrFail($id);
+            // Lock this payout so concurrent status changes cannot
+            // refund or withdraw the same request twice.
+            $payout = PayoutRequest::query()
+                ->lockForUpdate()
+                ->findOrFail($id);
 
-            if (in_array($payout->status, ['completed', 'rejected'])) {
-                throw ValidationException::withMessages([
-                    'status' => ["This payout request has already been finalized as {$payout->status}."],
-                ]);
-            }
+            // Include soft-deleted shops so reserved funds can still
+            // be reconciled if a shop was soft-deleted.
+            $shop = Shop::withTrashed()
+                ->lockForUpdate()
+                ->findOrFail($payout->shop_id);
 
             $oldStatus = $payout->status;
             $newStatus = $validated['status'];
 
-            // If rejected, refund reserved balance back to the shop
-            if ($newStatus === 'rejected' && $oldStatus !== 'rejected') {
-                $payout->shop->increment('balance', $payout->amount);
+            $allowedTransitions = [
+                'pending' => ['approved', 'rejected'],
+                'approved' => ['completed', 'rejected'],
+            ];
+
+            if (! in_array(
+                $newStatus,
+                $allowedTransitions[$oldStatus] ?? [],
+                true
+            )) {
+                throw ValidationException::withMessages([
+                    'status' => [
+                        "Transition from {$oldStatus} to {$newStatus} is not allowed.",
+                    ],
+                ]);
             }
 
-            $payout->update([
-                'status'       => $newStatus,
-                'admin_note'   => $validated['admin_note'] ?? $payout->admin_note,
-                'processed_at' => $newStatus === 'completed' ? ($payout->processed_at ?? now()) : $payout->processed_at,
-            ]);
-            
-            if ($newStatus === 'completed' && $oldStatus !== 'completed') {
-                $payout->shop->increment('total_withdrawn', $payout->amount);
+            // Rejection releases the reserved amount exactly once.
+            if ($newStatus === 'rejected') {
+                $shop->increment('balance', $payout->amount);
             }
 
-             if ($payout->shop && $payout->shop->owner) {
-                $payout->shop->owner->notify(new PayoutStatusNotification($payout));
+            // Completion records the amount actually withdrawn.
+            // This does not automatically transfer money through a gateway.
+            if ($newStatus === 'completed') {
+                $shop->increment('total_withdrawn', $payout->amount);
+
+                $payout->processed_at = now();
             }
+
+            $payout->status = $newStatus;
+            $payout->admin_note = $validated['admin_note']
+                ?? $payout->admin_note;
+
+            $payout->save();
+
+            $payoutId = $payout->id;
+
+            // Notify the vendor only after the database transaction commits.
+            DB::afterCommit(function () use ($payoutId) {
+                $payout = PayoutRequest::find($payoutId);
+
+                if (! $payout) {
+                    return;
+                }
+
+                $shop = Shop::withTrashed()
+                    ->with('owner')
+                    ->find($payout->shop_id);
+
+                if (! $shop) {
+                    return;
+                }
+
+                $payout->setRelation('shop', $shop);
+
+                if ($shop->owner) {
+                    $shop->owner->notify(
+                        new PayoutStatusNotification($payout)
+                    );
+                }
+            });
 
             return response()->json([
                 'message' => "Payout request updated to {$newStatus} successfully.",
-                'payout'  => $payout->fresh('shop'),
+                'payout' => $payout->fresh('shop'),
             ]);
         });
     }
