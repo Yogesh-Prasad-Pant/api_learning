@@ -321,6 +321,105 @@ class OrderService
                     ]);
                 }
             }
+            // Reuse existing orders when an expired checkout group is reserved again.
+            // Never create a second set of orders for the same checkout group.
+            $existingOrders = $group->orders()
+                ->with(['orderItems', 'shop.owner'])
+                ->orderBy('id')
+                ->get();
+
+            if ($existingOrders->isNotEmpty()) {
+
+                // Existing orders must still be unpaid and awaiting fulfilment.
+                if ($existingOrders->contains(fn ($order) =>
+                    $order->payment_status !== 'unpaid' ||
+                    $order->status !== 'pending' ||
+                    $order->payment_method !== $group->payment_method
+                )) {
+                    throw ValidationException::withMessages([
+                        'orders' => [
+                            'Existing orders cannot be reused because their status has changed.',
+                        ],
+                    ]);
+                }
+
+                // Verify that existing order quantities still match checkout items.
+                $existingQuantities = $existingOrders
+                    ->flatMap(fn ($order) => $order->orderItems)
+                    ->groupBy('shop_product_id')
+                    ->map(fn ($rows) => (int) $rows->sum('quantity'));
+
+                if ($existingQuantities->count() !== $requiredQuantities->count()) {
+                    throw ValidationException::withMessages([
+                        'orders' => [
+                            'Existing orders do not match the checkout items.',
+                        ],
+                    ]);
+                }
+
+                foreach ($requiredQuantities as $productId => $quantity) {
+                    if (
+                        (int) ($existingQuantities[$productId] ?? 0)
+                        !== (int) $quantity
+                    ) {
+                        throw ValidationException::withMessages([
+                            'orders' => [
+                                'Existing order quantities do not match the checkout.',
+                            ],
+                        ]);
+                    }
+                }
+
+                // Verify that the same shops are represented.
+                $expectedShopIds = $items
+                    ->map(fn ($item) => (int) $shopProducts->get($item->shop_product_id)->shop_id)
+                    ->unique()
+                    ->sort()
+                    ->values()
+                    ->all();
+
+                $existingShopIds = $existingOrders
+                    ->pluck('shop_id')
+                    ->map(fn ($id) => (int) $id)
+                    ->unique()
+                    ->sort()
+                    ->values()
+                    ->all();
+
+                if (
+                    count($existingOrders) !== count($expectedShopIds) ||
+                    $existingShopIds !== $expectedShopIds
+                ) {
+                    throw ValidationException::withMessages([
+                        'orders' => [
+                            'Existing orders do not match the checkout shops.',
+                        ],
+                    ]);
+                }
+
+                // Confirm the order total still matches the checkout group.
+                if (
+                    round((float) $existingOrders->sum('total_price'), 2) !==
+                    round((float) $group->total_amount, 2)
+                ) {
+                    throw ValidationException::withMessages([
+                        'orders' => [
+                            'Existing order totals do not match the checkout group.',
+                        ],
+                    ]);
+                }
+
+                // Reuse the original orders and continue with payment.
+                $group->update([
+                    'status' => 'pending_payment',
+                ]);
+
+                return [
+                    'orders' => $existingOrders,
+                    'created' => false,
+                    'notify' => false,
+                ];
+            }
 
             $createdOrders = [];
             // Create one independent order for each shop.
