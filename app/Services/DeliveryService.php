@@ -162,9 +162,7 @@ class DeliveryService
             if (!Hash::check($otp, $delivery->otp_hash)) {
                 $delivery->increment('otp_attempts');
 
-                throw ValidationException::withMessages([
-                    'otp' => ['The delivery OTP is incorrect.'],
-                ]);
+                return ['invalid_otp' => true];
             }
 
             $order = Order::with(['orderItems', 'user'])
@@ -364,6 +362,11 @@ class DeliveryService
             ];
         }, 3);
 
+        if (!empty($result['invalid_otp'])) {
+            throw ValidationException::withMessages([
+                'otp' => ['The delivery OTP is incorrect.'],
+            ]);
+        }
         $result['user']?->notify(
             new DeliveryStatusNotification($result['delivery'])
         );
