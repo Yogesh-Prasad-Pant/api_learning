@@ -5,7 +5,7 @@ use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Payment\EsewaPaymentController;
 use App\Http\Controllers\Payment\KhaltiPaymentController;
 
-Route::middleware('auth:sanctum')->group(function () {
+Route::middleware(['auth:sanctum', 'customer.only'])->group(function () {
     Route::post('/esewa/initiate', [EsewaPaymentController::class, 'initiate']);
     Route::post('/khalti/initiate', [KhaltiPaymentController::class, 'initiate']);
 });

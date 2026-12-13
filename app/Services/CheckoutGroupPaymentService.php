@@ -65,13 +65,29 @@ class CheckoutGroupPaymentService
             }
 
             $orders = Order::query()
-                ->where('checkout_group_id', $group->id)
-                ->orderBy('id')
-                ->get();
+            ->where('checkout_group_id', $group->id)
+            ->with('shop.owner')
+            ->orderBy('id')
+            ->get();
 
             if ($orders->isEmpty()) {
                 throw ValidationException::withMessages([
                     'orders' => ['No orders were found for this checkout group.'],
+                ]);
+            }
+            $unsupportedShop = $orders->first(function ($order) use ($method) {
+                $shop = $order->shop;
+
+                return !$shop
+                    || !$shop->canAcceptOrders()
+                    || !$shop->acceptsPaymentMethod($method);
+            });
+
+            if ($unsupportedShop) {
+                throw ValidationException::withMessages([
+                    'payment_method' => [
+                        'The selected payment provider is not accepted by every shop in this checkout group, or a shop can no longer accept orders.',
+                    ],
                 ]);
             }
 
@@ -318,30 +334,33 @@ class CheckoutGroupPaymentService
 
             $orders = Order::query()
                 ->where('checkout_group_id', $group->id)
+                ->with('shop.owner')
                 ->orderBy('id')
                 ->lockForUpdate()
                 ->get();
 
-            if (
-                $orders->isEmpty() ||
-                $orders->contains(fn ($order) =>
-                    $order->payment_status !== 'unpaid' ||
-                    $order->status !== 'pending'
-                )
-            ) {
-                $payment->update([
-                    'status' => 'reconciliation_required',
-                    'gateway_reference' => $gatewayReference,
-                    'raw_response' => $gatewayResponse,
-                ]);
+            $unsupportedShop = $orders->first(function ($order) use ($payment) {
+                        $shop = $order->shop;
 
-                return [
-                    'completed' => false,
-                    'notify' => false,
-                    'order_ids' => [],
-                ];
+                        return !$shop
+                            || !$shop->canAcceptOrders()
+                            || !$shop->acceptsPaymentMethod($payment->payment_method);
+                    });
+
+                    if ($unsupportedShop) {
+                        $payment->update([
+                            'status' => 'reconciliation_required',
+                            'gateway_reference' => $gatewayReference,
+                            'raw_response' => $gatewayResponse,
+                        ]);
+
+                        return [
+                            'completed' => false,
+                            'notify' => false,
+                            'order_ids' => [],
+                        ];
             }
-
+            
             $orderTotal = round((float) $orders->sum('total_price'), 2);
             $paymentTotal = round((float) $payment->amount, 2);
 
