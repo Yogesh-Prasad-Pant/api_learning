@@ -433,6 +433,26 @@ class CheckoutReservationService
                 }
 
                 // Expire every active reservation belonging to this group.
+                // A pending gateway attempt may already have collected money.
+                // Do not assume it failed just because the reservation expired.
+                $payments = \App\Models\Payment::query()
+                    ->where('checkout_group_id', $group->id)
+                    ->whereIn('status', ['pending', 'initiating'])
+                    ->lockForUpdate()
+                    ->get();
+
+                foreach ($payments as $payment) {
+                    $payment->update([
+                        'status' => 'reconciliation_required',
+                        'raw_response' => array_merge(
+                            $payment->raw_response ?? [],
+                            [
+                                'reconciliation_reason' => 'checkout_reservation_expired',
+                                'reservation_expired_at' => $now->toIso8601String(),
+                            ]
+                        ),
+                    ]);
+                }
                 $group->stockReservations()
                     ->where('status', 'active')
                     ->lockForUpdate()
