@@ -102,12 +102,22 @@ class CheckoutGroupPaymentService
                     ]);
                 }
 
+                                
                 if (in_array($latestPayment->status, [
                     'pending',
                     'initiating',
                 ], true)) {
+                    if ($latestPayment->payment_method !== $method) {
+                        throw ValidationException::withMessages([
+                            'payment_method' => [
+                                "A {$latestPayment->payment_method} payment attempt is already in progress. Please complete or resolve that attempt before choosing another provider.",
+                            ],
+                        ]);
+                    }
+
                     return $latestPayment;
                 }
+
 
                 if ($latestPayment->status === 'reconciliation_required') {
                     throw ValidationException::withMessages([
