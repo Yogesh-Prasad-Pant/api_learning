@@ -5,36 +5,57 @@ namespace App\Services;
 use App\Models\Cart;
 use App\Models\CartItem;
 use App\Models\ShopProduct;
+use App\Models\User;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\Request;
-use Illuminate\Validation\ValidationException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class CartService
 {
     /**
-     * Retrieve or instantiate a cart for authenticated users or guests.
+     * Retrieve or create the authenticated customer's cart,
+     * or the guest cart identified by its session token.
      */
     public function getOrCreateCart(Request $request): Cart
     {
-        if (auth('sanctum')->check()) {
-            return Cart::firstOrCreate(['user_id' => auth('sanctum')->id()]);
+        $account = auth('sanctum')->user();
+
+        if ($account instanceof User) {
+            return Cart::firstOrCreate([
+                'user_id' => $account->id,
+            ]);
+        }
+
+        // An authenticated non-customer account must not use customer carts.
+        if ($account !== null) {
+            throw new AuthorizationException(
+                'Only customer accounts can access customer carts.'
+            );
         }
 
         $sessionId = $request->header('X-Session-ID')
             ?? $request->header('X-Guest-Token')
-            ?? ($request->hasSession() ? $request->session()->getId() : null);
+            ?? ($request->hasSession()
+                ? $request->session()->getId()
+                : null);
 
-        if (!$sessionId) {
+        if (! $sessionId) {
             throw ValidationException::withMessages([
-                'session' => ['A valid user authentication token or X-Session-ID header is required.']
+                'session' => [
+                    'A valid customer authentication token or X-Session-ID header is required.',
+                ],
             ]);
         }
 
-        return Cart::firstOrCreate(['session_id' => $sessionId]);
+        return Cart::firstOrCreate([
+            'session_id' => $sessionId,
+            'user_id' => null,
+        ]);
     }
 
     /**
-     * Normalize attribute arrays to guarantee consistent sorting.
+     * Normalize attributes so equivalent variants match consistently.
      */
     public function normalizeAttributes(?array $attributes): ?array
     {
@@ -43,28 +64,32 @@ class CartService
         }
 
         ksort($attributes);
+
         return $attributes;
     }
-        /**
+
+    /**
      * Ensure a product can currently be purchased.
      */
-    private function ensurePurchasable(ShopProduct $shopProduct, int $quantity): void
-    {
+    private function ensurePurchasable(
+        ShopProduct $shopProduct,
+        int $quantity
+    ): void {
         $shopProduct->loadMissing(['shop.owner', 'product']);
 
-        if (!$shopProduct->product) {
+        if (! $shopProduct->product) {
             throw ValidationException::withMessages([
                 'product' => ['This product is no longer available.'],
             ]);
         }
 
-        if (!$shopProduct->is_available) {
+        if (! $shopProduct->is_available) {
             throw ValidationException::withMessages([
                 'product' => ['This product is currently unavailable.'],
             ]);
         }
 
-        if (!$shopProduct->shop || !$shopProduct->shop->canAcceptOrders()) {
+        if (! $shopProduct->shop || ! $shopProduct->shop->canAcceptOrders()) {
             throw ValidationException::withMessages([
                 'shop' => ['This shop is currently unable to accept orders.'],
             ]);
@@ -72,51 +97,115 @@ class CartService
 
         if ($quantity < 1 || $quantity > $shopProduct->stock) {
             throw ValidationException::withMessages([
-                'quantity' => ["Only {$shopProduct->stock} unit(s) available in stock."],
+                'quantity' => [
+                    "Only {$shopProduct->stock} unit(s) available in stock.",
+                ],
             ]);
         }
     }
 
     /**
-     * Add or update an item within the active cart.
+     * Add an item or increase the quantity of an existing matching item.
+     *
+     * Matching requires the same cart, shop product, and normalized attributes.
      */
-    public function addItem(Cart $cart, int $shopProductId, int $quantity, ?array $attributes = null): CartItem
-    {
+    public function addItem(
+        Cart $cart,
+        int $shopProductId,
+        int $quantity,
+        ?array $attributes = null
+    ): CartItem {
         $shopProduct = ShopProduct::findOrFail($shopProductId);
+
         $normalizedAttributes = $this->normalizeAttributes($attributes);
 
-        // Check stock & existing item
         $query = CartItem::where('cart_id', $cart->id)
             ->where('shop_product_id', $shopProduct->id);
 
-        if ($normalizedAttributes) {
-            $existingItem = $query->get()->first(function (CartItem $item) use ($normalizedAttributes) {
-                return $this->normalizeAttributes($item->attributes) === $normalizedAttributes;
-            });
+        if ($normalizedAttributes !== null) {
+            $existingItem = $query->get()->first(
+                function (CartItem $item) use ($normalizedAttributes) {
+                    return $this->normalizeAttributes($item->attributes)
+                        === $normalizedAttributes;
+                }
+            );
         } else {
-            $existingItem = $query->whereNull('attributes')->first();
+            $existingItem = $query
+                ->whereNull('attributes')
+                ->first();
         }
-        $currentQty = $existingItem ? $existingItem->quantity : 0;
-        $totalQty = $currentQty + $quantity;
 
-        $this->ensurePurchasable($shopProduct, $totalQty);
+        $currentQuantity = $existingItem
+            ? $existingItem->quantity
+            : 0;
+
+        $totalQuantity = $currentQuantity + $quantity;
+
+        $this->ensurePurchasable($shopProduct, $totalQuantity);
 
         if ($existingItem) {
-            $existingItem->update(['quantity' => $totalQty]);
+            $existingItem->update([
+                'quantity' => $totalQuantity,
+            ]);
+
             return $existingItem->fresh('shopProduct');
         }
 
         return CartItem::create([
-            'cart_id'         => $cart->id,
-            'shop_id'         => $shopProduct->shop_id,
+            'cart_id' => $cart->id,
+            'shop_id' => $shopProduct->shop_id,
             'shop_product_id' => $shopProduct->id,
-            'quantity'        => $quantity,
-            'attributes'      => $normalizedAttributes,
+            'quantity' => $quantity,
+            'attributes' => $normalizedAttributes,
         ])->load('shopProduct');
     }
 
     /**
-     * Synchronize offline guest cart items into an authenticated user's cart upon login.
+     * Merge a guest cart into a customer's cart after registration or login.
+     *
+     * The operation is atomic. If any item cannot be merged, all changes
+     * made by this merge are rolled back and the guest cart remains intact.
+     */
+    public function mergeGuestCartToUser(
+        string $sessionId,
+        int $userId
+    ): void {
+        DB::transaction(function () use ($sessionId, $userId) {
+            $guestCart = Cart::whereNull('user_id')
+                ->where('session_id', $sessionId)
+                ->lockForUpdate()
+                ->first();
+
+            if (! $guestCart) {
+                return;
+            }
+
+            $userCart = Cart::firstOrCreate([
+                'user_id' => $userId,
+            ]);
+
+            $guestItems = $guestCart->items()
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            foreach ($guestItems as $item) {
+                $this->addItem(
+                    $userCart,
+                    (int) $item->shop_product_id,
+                    (int) $item->quantity,
+                    $item->attributes
+                );
+            }
+
+            // Keep the guest cart record, but prevent the same items
+            // from being merged again on a later login.
+            $guestCart->items()->delete();
+        });
+    }
+
+    /**
+     * Synchronize client-provided guest cart items into a customer's cart.
      */
     public function syncGuestCart(int $userId, array $items): void
     {
@@ -128,8 +217,8 @@ class CartService
             foreach ($items as $item) {
                 $this->addItem(
                     $userCart,
-                    $item['shop_product_id'],
-                    $item['quantity'],
+                    (int) $item['shop_product_id'],
+                    (int) $item['quantity'],
                     $item['attributes'] ?? null
                 );
             }
@@ -139,14 +228,19 @@ class CartService
     /**
      * Update quantity or attributes of an existing cart item.
      */
-    public function updateItem(Cart $cart, int $itemId, int $quantity, ?array $attributes = null): CartItem
-    {
+    public function updateItem(
+        Cart $cart,
+        int $itemId,
+        int $quantity,
+        ?array $attributes = null
+    ): CartItem {
         $cartItem = CartItem::where('cart_id', $cart->id)
             ->where('id', $itemId)
             ->firstOrFail();
 
         $shopProduct = $cartItem->shopProduct;
-        if (!$shopProduct) {
+
+        if (! $shopProduct) {
             throw ValidationException::withMessages([
                 'product' => ['This product is no longer available.'],
             ]);
@@ -154,7 +248,10 @@ class CartService
 
         $this->ensurePurchasable($shopProduct, $quantity);
 
-        $payload = ['quantity' => $quantity];
+        $payload = [
+            'quantity' => $quantity,
+        ];
+
         if ($attributes !== null) {
             $payload['attributes'] = $this->normalizeAttributes($attributes);
         }
@@ -165,7 +262,7 @@ class CartService
     }
 
     /**
-     * Remove a single item from the cart.
+     * Remove one item from the specified cart.
      */
     public function removeItem(Cart $cart, int $itemId): bool
     {
@@ -175,7 +272,7 @@ class CartService
     }
 
     /**
-     * Clear all items from the active cart.
+     * Remove all items from the specified cart.
      */
     public function clearCart(Cart $cart): void
     {
