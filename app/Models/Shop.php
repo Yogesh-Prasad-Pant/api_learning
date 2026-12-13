@@ -112,5 +112,30 @@ class Shop extends Model
     {
         return in_array($method, $this->supportedPaymentMethods(), true);
     }
+    public function supportsOnlineCheckout(): bool
+    {
+        $methods = $this->supportedPaymentMethods();
+
+        return in_array('esewa', $methods, true)
+            || in_array('khalti', $methods, true);
+    }
+
+    public function supportsCodCheckout(): bool
+    {
+        return in_array(
+            'cod',
+            $this->supportedPaymentMethods(),
+            true
+        );
+    }
+
+    public function supportsCheckoutGroup(string $group): bool
+    {
+        return match ($group) {
+            'online' => $this->supportsOnlineCheckout(),
+            'cod' => $this->supportsCodCheckout(),
+            default => false,
+        };
+    }
     //
 }

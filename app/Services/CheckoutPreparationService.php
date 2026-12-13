@@ -110,7 +110,8 @@ class CheckoutPreparationService
             'shops' => $shops,
         ];
     }
-    public function prepare(Request $request): array{
+    public function prepare(Request $request): array
+    {
         $preview = $this->preview($request);
 
         $selectedMethods = $request->input('payment_methods', []);
@@ -142,19 +143,28 @@ class CheckoutPreparationService
 
         foreach ($preview['shops'] as $shop) {
             $shopId = (string) $shop['shop_id'];
+
             $methods = array_values(array_unique(
                 $shop['accepted_payment_methods'] ?? []
             ));
 
-            // No valid payment method, or online checkout is unsupported.
+            // eSewa or Khalti means the shop supports Online checkout.
+            $supportsOnline =
+                in_array('esewa', $methods, true) ||
+                in_array('khalti', $methods, true);
+
+            // COD is an independent checkout option.
+            $supportsCod = in_array('cod', $methods, true);
+
+            // A shop must support at least one checkout category.
             if (
-                empty($methods) ||
-                in_array('not_supported', $methods, true)
+                in_array('not_supported', $methods, true) ||
+                (!$supportsOnline && !$supportsCod)
             ) {
                 $unavailableShops[] = [
                     'shop_id' => $shop['shop_id'],
                     'shop_name' => $shop['shop_name'],
-                    'reason' => 'This shop does not support online checkout.',
+                    'reason' => 'This shop does not support checkout.',
                 ];
 
                 continue;
@@ -185,43 +195,39 @@ class CheckoutPreparationService
 
             $providedMethod = $selectedMethods[$shopId] ?? null;
 
-            // Automatically select the only supported method.
-            if (count($methods) === 1) {
-                $paymentMethod = $methods[0];
+            /*
+            * Default selection:
+            * - Online, if supported.
+            * - Otherwise COD.
+            *
+            * When both are supported, Online is the default.
+            */
+            $defaultMethod = $supportsOnline ? 'online' : 'cod';
 
-                // Do not silently accept a conflicting client selection.
-                if (
-                    $providedMethod !== null &&
-                    $providedMethod !== $paymentMethod
-                ) {
-                    throw ValidationException::withMessages([
-                        "payment_methods.{$shopId}" => [
-                            "This shop only supports {$paymentMethod}.",
-                        ],
-                    ]);
-                }
-            } else {
-                // Multiple supported methods require an explicit choice.
-                if (!is_string($providedMethod) || $providedMethod === '') {
-                    throw ValidationException::withMessages([
-                        "payment_methods.{$shopId}" => [
-                            "Please select a payment method for {$shop['shop_name']}.",
-                        ],
-                    ]);
-                }
+            $paymentMethod = $providedMethod ?? $defaultMethod;
 
-                if (!in_array($providedMethod, $methods, true)) {
-                    throw ValidationException::withMessages([
-                        "payment_methods.{$shopId}" => [
-                            "The selected payment method is not supported by {$shop['shop_name']}.",
-                        ],
-                    ]);
-                }
-
-                $paymentMethod = $providedMethod;
+            // Only online and cod are valid checkout group categories.
+            if (!in_array($paymentMethod, ['online', 'cod'], true)) {
+                throw ValidationException::withMessages([
+                    "payment_methods.{$shopId}" => [
+                        'Please select either online or cod.',
+                    ],
+                ]);
             }
 
-            // Combine shops that use the same payment method.
+            // Validate the selected checkout category against shop support.
+            if (
+                ($paymentMethod === 'online' && !$supportsOnline) ||
+                ($paymentMethod === 'cod' && !$supportsCod)
+            ) {
+                throw ValidationException::withMessages([
+                    "payment_methods.{$shopId}" => [
+                        "The selected checkout method is not supported by {$shop['shop_name']}.",
+                    ],
+                ]);
+            }
+
+            // Combine shops by checkout category, not by payment provider.
             if (!isset($groups[$paymentMethod])) {
                 $groups[$paymentMethod] = [
                     'payment_method' => $paymentMethod,

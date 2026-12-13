@@ -167,10 +167,11 @@ class CheckoutReservationService
                         ]);
                     }
 
-                    if (!$shop->acceptsPaymentMethod($group->payment_method)) {
+                    // Validate the checkout category against shop-level support.
+                    if (!$shop->supportsCheckoutGroup($group->payment_method)) {
                         throw ValidationException::withMessages([
                             'payment_method' => [
-                                "{$shop->shop_name} no longer accepts this payment method.",
+                                "{$shop->shop_name} no longer supports this checkout method.",
                             ],
                         ]);
                     }
@@ -224,9 +225,7 @@ class CheckoutReservationService
                 ->whereIn('shop_product_id', $productIds)
                 ->where('status', 'active')
                 ->where('expires_at', '>', $now)
-                ->selectRaw(
-                    'shop_product_id, SUM(quantity) as reserved_quantity'
-                )
+                ->selectRaw('shop_product_id, SUM(quantity) as reserved_quantity')
                 ->groupBy('shop_product_id')
                 ->pluck('reserved_quantity', 'shop_product_id');
 
@@ -329,8 +328,6 @@ class CheckoutReservationService
             ]);
         }, 3);
     }
-
-
     /**
      * Release active reservations for all unfinished groups in a checkout.
      */

@@ -545,12 +545,12 @@ class OrderReturnService
                     ?? 'platform';
 
                 /*
-                 * COD delivery-failure quantities were never collected.
-                 * Do not create a COD refund for those quantities.
-                 *
-                 * Online orders were already paid, so their undelivered
-                 * quantities may require a refund.
-                 */
+                * COD delivery-failure quantities were never collected.
+                * Do not create a COD refund for those quantities.
+                *
+                * Online orders were already paid, so their undelivered
+                * quantities may require a refund.
+                */
                 $isUnpaidCodDeliveryFailure =
                     $return->reason === 'delivery_failed' &&
                     $order->payment_method === 'cod';
@@ -575,9 +575,10 @@ class OrderReturnService
                             'amount' => $refund,
                             'reason' => 'Approved return after inspection',
                             'recipient' => 'customer',
-                            'destination' => $order->payment_method === 'cod'
-                                ? 'manual'
-                                : $order->payment_method,
+
+                            // Use the actual provider from the original payment.
+                            'destination' => $payment->payment_method,
+
                             'status' => 'pending',
                             'requested_at' => now(),
                         ]);

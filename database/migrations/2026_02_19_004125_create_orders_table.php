@@ -49,7 +49,7 @@ return new class extends Migration
                 'refunded'
             ])->default('unpaid')->index();
             
-            $table->string('payment_method')->nullable(); // e.g., 'stripe', 'cod', 'khalti'
+            $table->string('payment_method')->nullable();// Checkout category: online or cod.
             $table->string('transaction_id')->nullable()->unique();
             
             // Historical Address Snapshots (Immutable once order is placed)

@@ -552,6 +552,7 @@ class OrderFulfillmentService
 
         $payment = null;
 
+        // The order now stores online/cod, not the payment provider.
         if ($order->payment_method !== 'cod') {
             $allocation = PaymentAllocation::where('order_id', $order->id)
                 ->first();
@@ -630,7 +631,10 @@ class OrderFulfillmentService
             'amount' => $amount,
             'reason' => $reason,
             'recipient' => 'customer',
-            'destination' => $order->payment_method,
+
+            // Refund goes to the provider that actually processed the payment.
+            'destination' => $payment->payment_method,
+
             'status' => 'pending',
             'requested_at' => now(),
         ]);

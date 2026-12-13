@@ -15,7 +15,7 @@ return new class extends Migration
                 ->constrained()
                 ->cascadeOnDelete();
 
-            // Example: cod, esewa, khalti.
+            // Allowed checkout categories: online, cod.
             $table->string('payment_method');
 
             // Group lifecycle.

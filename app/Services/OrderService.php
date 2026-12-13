@@ -295,12 +295,22 @@ class OrderService
             foreach ($requiredQuantities as $productId => $quantity) {
                 $shopProduct = $shopProducts->get($productId);
 
-                if (!$shopProduct || !$shopProduct->product || !$shopProduct->shop || !$shopProduct->is_available || $shopProduct->stock < (int) ($allActiveReservations[$productId] ?? 0)) {
+                if (
+                    !$shopProduct ||
+                    !$shopProduct->product ||
+                    !$shopProduct->shop ||
+                    !$shopProduct->is_available ||
+                    $shopProduct->stock < (int) ($allActiveReservations[$productId] ?? 0)
+                ) {
                     throw ValidationException::withMessages([
                         'stock' => ['Reserved stock is no longer available.'],
                     ]);
                 }
-                if ( !$shopProduct->shop->canAcceptOrders() || !$shopProduct->shop->acceptsPaymentMethod($group->payment_method)) {
+
+                if (
+                    !$shopProduct->shop->canAcceptOrders() ||
+                    !$shopProduct->shop->supportsCheckoutGroup($group->payment_method)
+                ) {
                     throw ValidationException::withMessages([
                         'shop' => [
                             'A shop in this checkout group can no longer accept this order.',
@@ -313,7 +323,10 @@ class OrderService
             foreach ($items as $item) {
                 $shopProduct = $shopProducts->get($item->shop_product_id);
 
-                if (round((float) $item->unit_price, 2) !== round((float) $shopProduct->effective_price, 2)) {
+                if (
+                    round((float) $item->unit_price, 2) !==
+                    round((float) $shopProduct->effective_price, 2)
+                ) {
                     throw ValidationException::withMessages([
                         'price' => [
                             'A product price has changed. Please prepare checkout again.',
@@ -321,6 +334,7 @@ class OrderService
                     ]);
                 }
             }
+
             // Reuse existing orders when an expired checkout group is reserved again.
             // Never create a second set of orders for the same checkout group.
             $existingOrders = $group->orders()
@@ -329,7 +343,6 @@ class OrderService
                 ->get();
 
             if ($existingOrders->isNotEmpty()) {
-
                 // Existing orders must still be unpaid and awaiting fulfilment.
                 if ($existingOrders->contains(fn ($order) =>
                     $order->payment_status !== 'unpaid' ||
@@ -422,6 +435,7 @@ class OrderService
             }
 
             $createdOrders = [];
+
             // Create one independent order for each shop.
             $itemsByShop = $items->groupBy(
                 fn ($item) => $shopProducts->get($item->shop_product_id)->shop_id
@@ -441,9 +455,9 @@ class OrderService
                         $shopProduct->product->category->effective_commission ?? 0;
 
                     $commissionAmount += round(
-                            ($lineTotal * $commissionRate) / 100,
-                            2
-                        );
+                        ($lineTotal * $commissionRate) / 100,
+                        2
+                    );
                 }
 
                 $deliveryCharge = 0.00;
@@ -543,7 +557,8 @@ class OrderService
                     'status' => 'pending_payment',
                 ]);
             }
-                        // Recalculate the overall checkout status.
+
+            // Recalculate the overall checkout status.
             $groupStatuses = $checkout->groups()->pluck('status');
 
             if ($groupStatuses->every(fn ($status) => $status === 'completed')) {

@@ -38,15 +38,19 @@ class CheckoutGroupPaymentService
                 ->lockForUpdate()
                 ->firstOrFail();
 
+            // The provider must be a supported online payment provider.
             if (!in_array($method, ['esewa', 'khalti'], true)) {
                 throw ValidationException::withMessages([
                     'payment_method' => ['Unsupported online payment method.'],
                 ]);
             }
 
-            if ($group->payment_method !== $method) {
+            // eSewa and Khalti are providers, not checkout group categories.
+            if ($group->payment_method !== 'online') {
                 throw ValidationException::withMessages([
-                    'payment_method' => ['Payment method does not match this checkout group.'],
+                    'payment_method' => [
+                        'Online payment can only be initiated for an online checkout group.',
+                    ],
                 ]);
             }
 
@@ -124,7 +128,10 @@ class CheckoutGroupPaymentService
 
             return Payment::create([
                 'checkout_group_id' => $group->id,
+
+                // Store the actual provider used for this transaction.
                 'payment_method' => $method,
+
                 'transaction_code' => strtoupper($method) . '-' . Str::uuid(),
                 'amount' => $amount,
                 'status' => 'pending',
