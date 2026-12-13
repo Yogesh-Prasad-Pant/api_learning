@@ -30,7 +30,7 @@ Route::get('/shops/{slug}', [StorefrontController::class, 'show']);
 Route::get('/marketplace/products', [MarketplaceController::class, 'index']);
 
 // Protected Customer Routes
-Route::middleware('auth:sanctum')->group(function () {
+Route::middleware(['auth:sanctum', 'customer.only'])->group(function () {
     Route::post('/change-password', [CustomerAuthController::class, 'changePassword']);
     Route::post('/logout', [CustomerAuthController::class, 'logout']);
     Route::get('/profile', [CustomerController::class, 'profile']);
@@ -83,7 +83,7 @@ Route::prefix('cart')->group(function () {
     Route::delete('/{id}', [CartController::class, 'destroy']);
     Route::delete('/clear', [CartController::class, 'clear']);
 
-    Route::middleware('auth:sanctum')->group(function () {
+    Route::middleware(['auth:sanctum', 'customer.only'])->group(function () {
         Route::post('/sync', [CartController::class, 'sync']);
     });
 });

@@ -6,6 +6,8 @@ use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Support\Facades\Route;
 use App\Http\Middleware\IsSuperAdmin;
 use Illuminate\Http\Request;
+use App\Http\Middleware\EnsureCustomerAccount;
+
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
         web: __DIR__.'/../routes/web.php',
@@ -39,7 +41,8 @@ return Application::configure(basePath: dirname(__DIR__))
             'is_active' => \App\Http\Middleware\IsActiveAdmin::class,
             'super_admin' => \App\Http\Middleware\IsSuperAdmin::class,
             'assign_shop' => \App\Http\Middleware\AssignShopContext::class,
-            'vendor.active_for_writes' => \App\Http\Middleware\EnsureVendorCanModify::class,]);
+            'vendor.active_for_writes' => \App\Http\Middleware\EnsureVendorCanModify::class,
+            'customer.only' => EnsureCustomerAccount::class,]);
         $middleware->redirectTo(
         guests: fn (Request $request) => null
         );
