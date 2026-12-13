@@ -11,10 +11,19 @@ class EnsureCustomerAccount
 {
     public function handle(Request $request, Closure $next): Response
     {
-        if (! $request->user() instanceof User) {
+        $user = $request->user();
+
+        if (! $user instanceof User) {
             return response()->json([
                 'success' => false,
                 'message' => 'Only customer accounts can access this resource.',
+            ], 403);
+        }
+
+        if ($user->status !== 'active') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Your customer account is not active. Please contact support.',
             ], 403);
         }
 
