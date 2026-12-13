@@ -506,6 +506,18 @@ class DeliveryService
                 ->orderByDesc('attempt_number')
                 ->first();
 
+            $itemResponsibilities = $delivery->order
+                ->orderItems()
+                ->where('delivery_failure_quantity', '>', 0)
+                ->whereNotNull('delivery_failure_responsibility')
+                ->distinct()
+                ->pluck('delivery_failure_responsibility');
+
+            $responsibility = $attempt?->responsibility
+                ?? ($itemResponsibilities->count() === 1
+                    ? $itemResponsibilities->first()
+                    : null);
+
             $oldStatus = $delivery->status;
 
             $delivery->update([
@@ -523,7 +535,7 @@ class DeliveryService
 
             app(OrderReturnService::class)->createDeliveryFailureReturn(
                 $delivery->order,
-                $attempt?->responsibility ?? 'delivery_provider'
+                $responsibility
             );
 
             return $delivery->fresh([

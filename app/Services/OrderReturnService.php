@@ -167,7 +167,7 @@ class OrderReturnService
 
     public function createDeliveryFailureReturn(
         Order $order,
-        string $responsibility
+        ?string $responsibility
     ): OrderReturn {
         return DB::transaction(function () use ($order, $responsibility) {
             $order = Order::with('orderItems')
