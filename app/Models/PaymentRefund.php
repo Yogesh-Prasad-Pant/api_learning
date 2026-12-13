@@ -9,6 +9,9 @@ class PaymentRefund extends Model
     protected $fillable = [
         'payment_id',
         'order_id',
+        'order_item_id',
+        'responsibility',
+        'reference_key',
         'amount',
         'reason',
         'recipient',
@@ -19,8 +22,6 @@ class PaymentRefund extends Model
         'requested_at',
         'processed_at',
         'completed_at',
-        'order_item_id',
-        'responsibility',
     ];
 
     protected $casts = [
@@ -39,5 +40,10 @@ class PaymentRefund extends Model
     public function order()
     {
         return $this->belongsTo(Order::class);
+    }
+
+    public function orderItem()
+    {
+        return $this->belongsTo(OrderItem::class);
     }
 }

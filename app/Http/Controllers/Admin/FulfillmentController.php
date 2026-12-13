@@ -150,7 +150,11 @@ class FulfillmentController extends Controller
         $data = $request->validate([
             'decision' => ['required', 'in:approved,rejected'],
             'note' => ['nullable', 'string', 'max:2000'],
-            'responsibility' => ['nullable', 'in:shop,customer,platform,delivery_provider'],
+            'responsibility' => [
+                'required_if:decision,approved',
+                'nullable',
+                'in:shop,customer,platform,delivery_provider',
+            ],
         ]);
 
         $return = OrderReturn::findOrFail($returnId);
@@ -184,7 +188,7 @@ class FulfillmentController extends Controller
     ): JsonResponse {
         $data = $request->validate([
             'items' => ['required', 'array', 'min:1'],
-            'items.*.return_item_id' => ['required', 'integer'],
+            'items.*.return_item_id' => ['required', 'integer', 'distinct'],
             'items.*.received_quantity' => ['required', 'integer', 'min:0'],
             'items.*.condition' => ['required', 'in:resalable,damaged,incomplete'],
         ]);

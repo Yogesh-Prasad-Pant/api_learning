@@ -341,7 +341,10 @@ class OrderService
                     $commissionRate =
                         $shopProduct->product->category->effective_commission ?? 0;
 
-                    $commissionAmount += ($lineTotal * $commissionRate) / 100;
+                    $commissionAmount += round(
+                            ($lineTotal * $commissionRate) / 100,
+                            2
+                        );
                 }
 
                 $deliveryCharge = 0.00;
@@ -377,6 +380,15 @@ class OrderService
                 foreach ($shopItems as $item) {
                     $shopProduct = $shopProducts->get($item->shop_product_id);
 
+                    $commissionRate = (float) (
+                        $shopProduct->product->category->effective_commission ?? 0
+                    );
+
+                    $lineCommission = round(
+                        ((float) $item->line_total * $commissionRate) / 100,
+                        2
+                    );
+
                     $orderItem = $order->orderItems()->make([
                         'product_id' => $shopProduct->product_id,
                         'shop_product_id' => $shopProduct->id,
@@ -387,6 +399,8 @@ class OrderService
                         'status' => 'pending',
                         'unit_price' => $item->unit_price,
                         'total_item_price' => $item->line_total,
+                        'commission_rate' => $commissionRate,
+                        'commission_amount' => $lineCommission,
                         'attributes' => $item->attributes,
                     ]);
 

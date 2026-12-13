@@ -77,16 +77,22 @@ class DeliveryController extends Controller
     ): JsonResponse {
         $data = $request->validate([
             'reason' => ['required', 'string', 'max:1000'],
+            'responsibility' => [
+                'required',
+                'in:shop,customer,platform,delivery_provider',
+            ],
             'evidence' => ['nullable', 'image', 'max:5120'],
         ]);
 
-        $path = $request->file('evidence')?->store('delivery-evidence', 'public');
+        $path = $request->file('evidence')
+            ?->store('delivery-evidence', 'public');
 
         return response()->json([
             'message' => 'Delivery attempt recorded.',
             'data' => $service->recordFailedAttempt(
                 Delivery::findOrFail($id),
                 $data['reason'],
+                $data['responsibility'],
                 $request->user('admin'),
                 $path
             ),
@@ -106,4 +112,18 @@ class DeliveryController extends Controller
             ),
         ]);
     }
+    public function confirmReturnedToShop(
+        Request $request,
+        int $id,
+        DeliveryService $service
+    ): JsonResponse {
+        return response()->json([
+            'message' => 'Parcel return to shop confirmed.',
+            'data' => $service->confirmReturnedToShop(
+                Delivery::findOrFail($id),
+                $request->user('admin')
+            ),
+        ]);
+    }
+
 }

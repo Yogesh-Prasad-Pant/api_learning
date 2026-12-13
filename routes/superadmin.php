@@ -54,6 +54,7 @@ Route::middleware(['auth:admin', 'super_admin'])->group(function () {
     });
     Route::prefix('deliveries')->group(function () {
         Route::get('/', [DeliveryController::class, 'index']);
+        Route::post('/{id}/returned-to-shop', [DeliveryController::class, 'confirmReturnedToShop']);
         Route::get('/{id}', [DeliveryController::class, 'show']);
         Route::patch('/{id}/status', [DeliveryController::class, 'updateStatus']);
         Route::post('/{id}/verify-otp', [DeliveryController::class, 'verifyOtp']);
