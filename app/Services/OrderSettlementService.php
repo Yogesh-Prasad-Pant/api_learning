@@ -11,6 +11,9 @@ use Illuminate\Validation\ValidationException;
 
 class OrderSettlementService
 {
+    /**
+     * Credit vendor earnings once, after delivery and payment confirmation.
+     */
     public function settleOrder(Order $order): void
     {
         DB::transaction(function () use ($order) {
@@ -28,15 +31,12 @@ class OrderSettlementService
 
             $shop = Shop::whereKey($lockedOrder->shop_id)
                 ->lockForUpdate()
-                ->first();
+                ->firstOrFail();
 
-            if (!$shop) {
-                throw ValidationException::withMessages([
-                    'shop' => ['The shop for this order was not found.'],
-                ]);
-            }
-
-            $earning = max(0, (float) $lockedOrder->vendor_earning);
+            $earning = max(
+                0,
+                round((float) $lockedOrder->vendor_earning, 2)
+            );
 
             $shop->increment('balance', $earning);
 
@@ -50,6 +50,11 @@ class OrderSettlementService
         }, 3);
     }
 
+    /**
+     * Reverse vendor earnings for an approved shop-responsible return.
+     *
+     * The reference key must uniquely identify the return item.
+     */
     public function reverseVendorEarningForReturn(
         Order $order,
         OrderItem $item,
@@ -70,35 +75,56 @@ class OrderSettlementService
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            if (DB::table('order_financial_adjustments')
-                ->where('reference_key', $referenceKey)
-                ->exists()
+            $lockedItem = OrderItem::whereKey($item->id)
+                ->where('order_id', $lockedOrder->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if (
+                DB::table('order_financial_adjustments')
+                    ->where('reference_key', $referenceKey)
+                    ->exists()
             ) {
                 return;
             }
 
+            if ($quantity > (int) $lockedItem->quantity) {
+                throw ValidationException::withMessages([
+                    'quantity' => [
+                        'Return quantity exceeds the original order quantity.',
+                    ],
+                ]);
+            }
+
             $amount = round(
-                (float) $item->unit_price * $quantity,
+                (float) $lockedItem->unit_price * $quantity,
                 2
             );
 
-            $rate = (float) $item->commission_rate;
+            $rate = (float) $lockedItem->commission_rate;
 
             if ($rate <= 0) {
                 $rate = (float) $lockedOrder->commission_rate;
             }
 
-            $commission = round($amount * $rate / 100, 2);
-            $vendorShare = max(0, $amount - $commission);
+            $commissionReduction = round(
+                $amount * $rate / 100,
+                2
+            );
+
+            $vendorReduction = max(
+                0,
+                round($amount - $commissionReduction, 2)
+            );
 
             DB::table('order_financial_adjustments')->insert([
                 'order_id' => $lockedOrder->id,
-                'order_item_id' => $item->id,
+                'order_item_id' => $lockedItem->id,
                 'reference_key' => $referenceKey,
                 'quantity' => $quantity,
                 'amount' => $amount,
-                'commission_reduction' => $commission,
-                'vendor_reduction' => $vendorShare,
+                'commission_reduction' => $commissionReduction,
+                'vendor_reduction' => $vendorReduction,
                 'cod_reduction' => 0,
                 'responsibility' => 'shop',
                 'reason' => 'Approved shop-responsible return',
@@ -106,15 +132,19 @@ class OrderSettlementService
                 'updated_at' => now(),
             ]);
 
+            // Only reverse the actual shop balance if it was credited before.
             if ($lockedOrder->is_credited) {
                 $shop = Shop::whereKey($lockedOrder->shop_id)
                     ->lockForUpdate()
                     ->firstOrFail();
 
-                $shop->decrement('balance', $vendorShare);
+                $shop->decrement('balance', $vendorReduction);
 
                 if (Schema::hasColumn('shops', 'total_earnings')) {
-                    $shop->decrement('total_earnings', $vendorShare);
+                    $shop->decrement(
+                        'total_earnings',
+                        $vendorReduction
+                    );
                 }
             }
 
@@ -122,14 +152,17 @@ class OrderSettlementService
                 'commission_amount' => max(
                     0,
                     round(
-                        (float) $lockedOrder->commission_amount - $commission,
+                        (float) $lockedOrder->commission_amount
+                        - $commissionReduction,
                         2
                     )
                 ),
+
                 'vendor_earning' => max(
                     0,
                     round(
-                        (float) $lockedOrder->vendor_earning - $vendorShare,
+                        (float) $lockedOrder->vendor_earning
+                        - $vendorReduction,
                         2
                     )
                 ),
@@ -137,6 +170,11 @@ class OrderSettlementService
         }, 3);
     }
 
+    /**
+     * Full vendor settlement reversal.
+     *
+     * This method does not restore stock or create gateway refunds.
+     */
     public function refundOrder(Order $order): void
     {
         DB::transaction(function () use ($order) {
@@ -145,26 +183,28 @@ class OrderSettlementService
                 ->firstOrFail();
 
             if (
-                !$lockedOrder->is_credited ||
+                !$lockedOrder->is_credited &&
                 $lockedOrder->payment_status === 'refunded'
             ) {
                 return;
             }
 
-            $shop = Shop::whereKey($lockedOrder->shop_id)
-                ->lockForUpdate()
-                ->first();
+            if ($lockedOrder->is_credited) {
+                $shop = Shop::whereKey($lockedOrder->shop_id)
+                    ->lockForUpdate()
+                    ->first();
 
-            if ($shop) {
-                $earning = max(
-                    0,
-                    (float) $lockedOrder->vendor_earning
-                );
+                if ($shop) {
+                    $earning = max(
+                        0,
+                        round((float) $lockedOrder->vendor_earning, 2)
+                    );
 
-                $shop->decrement('balance', $earning);
+                    $shop->decrement('balance', $earning);
 
-                if (Schema::hasColumn('shops', 'total_earnings')) {
-                    $shop->decrement('total_earnings', $earning);
+                    if (Schema::hasColumn('shops', 'total_earnings')) {
+                        $shop->decrement('total_earnings', $earning);
+                    }
                 }
             }
 

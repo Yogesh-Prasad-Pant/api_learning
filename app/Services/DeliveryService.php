@@ -481,23 +481,29 @@ class DeliveryService
     /**
      * Call this only after the parcel physically reaches the shop.
      */
+   
     public function confirmReturnedToShop(
         Delivery $delivery,
         Admin $actor
     ): Delivery {
-        return DB::transaction(function () use ($delivery, $actor) {
+        $result = DB::transaction(function () use ($delivery, $actor) {
             $delivery = Delivery::whereKey($delivery->id)
                 ->lockForUpdate()
                 ->firstOrFail();
 
             if ($delivery->status !== 'returning_to_shop') {
                 throw ValidationException::withMessages([
-                    'delivery' => ['This parcel is not returning to the shop.'],
+                    'delivery' => [
+                        'This parcel is not returning to the shop.',
+                    ],
                 ]);
             }
+
             $attempt = DeliveryAttempt::where('delivery_id', $delivery->id)
                 ->orderByDesc('attempt_number')
                 ->first();
+
+            $oldStatus = $delivery->status;
 
             $delivery->update([
                 'status' => 'returned_to_shop',
@@ -506,7 +512,7 @@ class DeliveryService
 
             $this->event(
                 $delivery,
-                'returning_to_shop',
+                $oldStatus,
                 'returned_to_shop',
                 $actor,
                 'Parcel physically received back at the shop.'
@@ -517,15 +523,20 @@ class DeliveryService
                 $attempt?->responsibility ?? 'delivery_provider'
             );
 
-            $delivery->load('order.user');
-
-            $delivery->order->user?->notify(
-                new DeliveryStatusNotification($delivery)
-            );
-
-            return $delivery->fresh(['attempts', 'events', 'order']);
+            return $delivery->fresh([
+                'attempts',
+                'events',
+                'order.user',
+            ]);
         }, 3);
+
+        $result->order?->user?->notify(
+            new DeliveryStatusNotification($result)
+        );
+
+        return $result;
     }
+
 
     public function regenerateOtp(
         Delivery $delivery,

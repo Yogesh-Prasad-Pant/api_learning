@@ -10,7 +10,6 @@ use App\Models\OrderReturnItem;
 use App\Models\Payment;
 use App\Models\PaymentAllocation;
 use App\Models\PaymentRefund;
-use App\Notifications\OrderReturnRequestedNotification;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -27,7 +26,7 @@ class OrderReturnService
         ?string $note,
         array $items
     ): OrderReturn {
-        return DB::transaction(function () use (
+        $return = DB::transaction(function () use (
             $order,
             $customerId,
             $reason,
@@ -48,7 +47,9 @@ class OrderReturnService
                 $order->delivered_at->copy()->addDays($days)->isPast()
             ) {
                 throw ValidationException::withMessages([
-                    'order' => ['The return window has expired or the order is not delivered.'],
+                    'order' => [
+                        'The return window has expired or the order is not delivered.',
+                    ],
                 ]);
             }
 
@@ -68,7 +69,9 @@ class OrderReturnService
                 !config('marketplace.allow_change_of_mind_returns', false)
             ) {
                 throw ValidationException::withMessages([
-                    'reason' => ['Change-of-mind returns are not enabled.'],
+                    'reason' => [
+                        'Change-of-mind returns are not enabled.',
+                    ],
                 ]);
             }
 
@@ -79,7 +82,9 @@ class OrderReturnService
 
                 if (isset($seen[$id])) {
                     throw ValidationException::withMessages([
-                        'items' => ['An order item cannot appear more than once.'],
+                        'items' => [
+                            'An order item cannot appear more than once.',
+                        ],
                     ]);
                 }
 
@@ -97,12 +102,14 @@ class OrderReturnService
             foreach ($items as $row) {
                 $item = $order->orderItems->firstWhere(
                     'id',
-                    $row['order_item_id']
+                    (int) $row['order_item_id']
                 );
 
                 if (!$item) {
                     throw ValidationException::withMessages([
-                        'items' => ['An item does not belong to this order.'],
+                        'items' => [
+                            'An item does not belong to this order.',
+                        ],
                     ]);
                 }
 
@@ -110,48 +117,54 @@ class OrderReturnService
                     'order_item_id',
                     $item->id
                 )
-                    ->whereHas('orderReturn', fn ($query) =>
+                    ->whereHas('orderReturn', function ($query) {
                         $query->whereIn('status', [
                             'pending_shop_response',
                             'awaiting_platform_decision',
                             'disputed',
                             'collection_pending',
                             'collected',
-                        ])
-                    )
+                        ]);
+                    })
                     ->sum('requested_quantity');
 
-                $available = (int) $item->delivered_quantity
+                $available = max(
+                    0,
+                    (int) $item->delivered_quantity
                     - (int) $item->returned_quantity
-                    - (int) $alreadyRequested;
+                    - (int) $alreadyRequested
+                );
 
                 $quantity = (int) $row['quantity'];
 
                 if ($quantity < 1 || $quantity > $available) {
                     throw ValidationException::withMessages([
-                        'items' => ["The return quantity for {$item->product_name} is invalid."],
+                        'items' => [
+                            "The return quantity for {$item->product_name} is invalid.",
+                        ],
                     ]);
                 }
 
                 $return->items()->create([
                     'order_item_id' => $item->id,
                     'requested_quantity' => $quantity,
+                    'approved_quantity' => 0,
+                    'received_quantity' => 0,
+                    'restocked_quantity' => 0,
                 ]);
             }
 
-            $order->shop?->owner?->notify(
-                new OrderReturnRequestedNotification($return)
-            );
-
-            return $return->load(['items.orderItem', 'photos']);
+            return $return->load([
+                'items.orderItem',
+                'photos',
+                'order',
+            ]);
         }, 3);
+        // Notification is deliberately outside the transaction.
+
+        return $return;
     }
 
-    /**
-     * Automatically create the inspection record after a failed delivery
-     * parcel has physically returned to the shop.
-     */
-    
     public function createDeliveryFailureReturn(
         Order $order,
         string $responsibility
@@ -165,6 +178,7 @@ class OrderReturnService
             $existing = OrderReturn::where('order_id', $order->id)
                 ->where('reason', 'delivery_failed')
                 ->whereNotIn('status', ['rejected'])
+                ->lockForUpdate()
                 ->first();
 
             if ($existing) {
@@ -189,8 +203,8 @@ class OrderReturnService
                 if ($quantity < 1) {
                     $quantity = max(
                         0,
-                        (int) $item->accepted_quantity -
-                        (int) $item->delivered_quantity
+                        (int) $item->accepted_quantity
+                        - (int) $item->delivered_quantity
                     );
                 }
 
@@ -198,23 +212,34 @@ class OrderReturnService
                     continue;
                 }
 
-                $itemResponsibility =
-                    $item->delivery_failure_responsibility ?? $responsibility;
-
                 $return->items()->create([
                     'order_item_id' => $item->id,
                     'requested_quantity' => $quantity,
                     'approved_quantity' => $quantity,
-                    'responsibility' => $itemResponsibility,
+                    'received_quantity' => 0,
+                    'restocked_quantity' => 0,
+                    'responsibility' =>
+                        $item->delivery_failure_responsibility
+                        ?? $responsibility,
                 ]);
             }
 
             if (!$return->items()->exists()) {
+                $hasDeliveredItems = $order->orderItems()
+                    ->where('delivered_quantity', '>', 0)
+                    ->exists();
+
                 $order->update([
-                    'status' => $order->payment_status === 'paid'
-                        ? 'returned'
+                    'status' => $hasDeliveredItems
+                        ? 'delivered'
+                        : (
+                            $order->payment_status === 'paid'
+                                ? 'returned'
+                                : 'cancelled'
+                        ),
+                    'fulfillment_status' => $hasDeliveredItems
+                        ? 'delivered'
                         : 'cancelled',
-                    'fulfillment_status' => 'cancelled',
                     'fulfillment_completed_at' => now(),
                 ]);
             }
@@ -222,7 +247,6 @@ class OrderReturnService
             return $return->load('items.orderItem');
         }, 3);
     }
-
 
     public function shopRespond(
         OrderReturn $return,
@@ -235,14 +259,20 @@ class OrderReturnService
             ]);
         }
 
-        return DB::transaction(function () use ($return, $response, $note) {
+        return DB::transaction(function () use (
+            $return,
+            $response,
+            $note
+        ) {
             $return = OrderReturn::whereKey($return->id)
                 ->lockForUpdate()
                 ->firstOrFail();
 
             if ($return->status !== 'pending_shop_response') {
                 throw ValidationException::withMessages([
-                    'return' => ['This return is no longer awaiting a shop response.'],
+                    'return' => [
+                        'This return is no longer awaiting a shop response.',
+                    ],
                 ]);
             }
 
@@ -282,13 +312,17 @@ class OrderReturnService
                 'disputed',
             ], true)) {
                 throw ValidationException::withMessages([
-                    'return' => ['This return is not awaiting a platform decision.'],
+                    'return' => [
+                        'This return is not awaiting a platform decision.',
+                    ],
                 ]);
             }
 
             if ($approve && !$responsibility) {
                 throw ValidationException::withMessages([
-                    'responsibility' => ['Responsibility is required for an approved return.'],
+                    'responsibility' => [
+                        'Responsibility is required for an approved return.',
+                    ],
                 ]);
             }
 
@@ -296,6 +330,7 @@ class OrderReturnService
                 foreach ($return->items as $item) {
                     $item->update([
                         'approved_quantity' => $item->requested_quantity,
+                        'responsibility' => $responsibility,
                     ]);
                 }
             }
@@ -306,7 +341,9 @@ class OrderReturnService
                 'decided_by_admin_id' => $actor->id,
                 'decided_at' => now(),
                 'responsibility' => $responsibility,
-                'status' => $approve ? 'collection_pending' : 'rejected',
+                'status' => $approve
+                    ? 'collection_pending'
+                    : 'rejected',
             ]);
 
             return $return->fresh(['items.orderItem']);
@@ -322,7 +359,9 @@ class OrderReturnService
 
             if ($return->status !== 'collection_pending') {
                 throw ValidationException::withMessages([
-                    'return' => ['This return is not awaiting collection.'],
+                    'return' => [
+                        'This return is not awaiting collection.',
+                    ],
                 ]);
             }
 
@@ -345,14 +384,19 @@ class OrderReturnService
             $inspectionItems,
             $actor
         ) {
-            $return = OrderReturn::with(['items.orderItem', 'order'])
+            $return = OrderReturn::with([
+                'items.orderItem',
+                'order',
+            ])
                 ->whereKey($return->id)
                 ->lockForUpdate()
                 ->firstOrFail();
 
             if ($return->status !== 'collected') {
                 throw ValidationException::withMessages([
-                    'return' => ['The parcel must be collected before inspection.'],
+                    'return' => [
+                        'The parcel must be collected before inspection.',
+                    ],
                 ]);
             }
 
@@ -363,7 +407,9 @@ class OrderReturnService
 
                 if (isset($seen[$id])) {
                     throw ValidationException::withMessages([
-                        'items' => ['A return item cannot be inspected twice.'],
+                        'items' => [
+                            'A return item cannot be inspected twice.',
+                        ],
                     ]);
                 }
 
@@ -372,7 +418,9 @@ class OrderReturnService
 
             if (count($seen) !== $return->items->count()) {
                 throw ValidationException::withMessages([
-                    'items' => ['Every approved return item must be inspected.'],
+                    'items' => [
+                        'Every return item must be inspected.',
+                    ],
                 ]);
             }
 
@@ -383,18 +431,25 @@ class OrderReturnService
             $payment = null;
 
             if ($order->payment_status === 'paid') {
-                $allocation = PaymentAllocation::where('order_id', $order->id)
-                    ->first();
+                $allocation = PaymentAllocation::where(
+                    'order_id',
+                    $order->id
+                )->first();
 
                 $payment = $allocation
                     ? Payment::find($allocation->payment_id)
-                    : Payment::where('checkout_group_id', $order->checkout_group_id)
+                    : Payment::where(
+                        'checkout_group_id',
+                        $order->checkout_group_id
+                    )
                         ->where('status', 'successful')
                         ->first();
 
                 if (!$payment || $payment->status !== 'successful') {
                     throw ValidationException::withMessages([
-                        'payment' => ['The original successful payment could not be found.'],
+                        'payment' => [
+                            'The original successful payment could not be found.',
+                        ],
                     ]);
                 }
             }
@@ -404,12 +459,14 @@ class OrderReturnService
             foreach ($inspectionItems as $row) {
                 $returnItem = $return->items->firstWhere(
                     'id',
-                    $row['return_item_id']
+                    (int) $row['return_item_id']
                 );
 
                 if (!$returnItem) {
                     throw ValidationException::withMessages([
-                        'items' => ['An item does not belong to this return.'],
+                        'items' => [
+                            'An item does not belong to this return.',
+                        ],
                     ]);
                 }
 
@@ -426,31 +483,49 @@ class OrderReturnService
                     ], true)
                 ) {
                     throw ValidationException::withMessages([
-                        'items' => ['The inspection details are invalid.'],
+                        'items' => [
+                            'The inspection details are invalid.',
+                        ],
                     ]);
                 }
 
                 $item = OrderItem::whereKey($returnItem->order_item_id)
+                    ->where('order_id', $order->id)
                     ->lockForUpdate()
                     ->firstOrFail();
 
+                $reference = "return-{$return->id}-item-{$returnItem->id}";
+
+                // Do not allow inventory to be restored twice.
+                $existingAdjustment = DB::table('stock_adjustments')
+                    ->where('reference_key', $reference)
+                    ->exists();
+
                 $restocked = 0;
 
-                if ($condition === 'resalable' && $received > 0) {
+                if (
+                    $condition === 'resalable' &&
+                    $received > 0 &&
+                    !$existingAdjustment
+                ) {
                     $this->stockAdjustments->increase(
                         $item,
                         $received,
                         'approved_return_resalable',
-                        "return-{$return->id}-item-{$returnItem->id}",
+                        $reference,
                         $actor
                     );
 
                     $restocked = $received;
+                } elseif ($existingAdjustment) {
+                    $restocked = (int) $returnItem->restocked_quantity;
                 }
 
-                // Delivery-failure returns were never delivered to the customer.
                 if ($return->reason !== 'delivery_failed') {
-                    $item->increment('returned_quantity', $received);
+                    $item->update([
+                        'returned_quantity' =>
+                            (int) $item->returned_quantity + $received,
+                    ]);
                 }
 
                 $refund = round(
@@ -464,14 +539,31 @@ class OrderReturnService
                     'restocked_quantity' => $restocked,
                     'refund_amount' => $refund,
                 ]);
-                $responsibility = $returnItem->responsibility ?? $return->responsibility;
-                if ($refund > 0 && $payment) {
-                    $reference = "return-{$return->id}-item-{$returnItem->id}";
 
+                $responsibility = $returnItem->responsibility
+                    ?? $return->responsibility
+                    ?? 'platform';
+
+                /*
+                 * COD delivery-failure quantities were never collected.
+                 * Do not create a COD refund for those quantities.
+                 *
+                 * Online orders were already paid, so their undelivered
+                 * quantities may require a refund.
+                 */
+                $isUnpaidCodDeliveryFailure =
+                    $return->reason === 'delivery_failed' &&
+                    $order->payment_method === 'cod';
+
+                if (
+                    $refund > 0 &&
+                    $payment &&
+                    !$isUnpaidCodDeliveryFailure
+                ) {
                     $existingRefund = PaymentRefund::where(
                         'reference_key',
                         $reference
-                    )->exists();
+                    )->first();
 
                     if (!$existingRefund) {
                         PaymentRefund::create([
@@ -481,7 +573,7 @@ class OrderReturnService
                             'responsibility' => $responsibility,
                             'reference_key' => $reference,
                             'amount' => $refund,
-                            'reason' => 'Approved customer return after inspection',
+                            'reason' => 'Approved return after inspection',
                             'recipient' => 'customer',
                             'destination' => $order->payment_method === 'cod'
                                 ? 'manual'
@@ -495,7 +587,8 @@ class OrderReturnService
                                 ->reverseVendorEarningForReturn(
                                     $order,
                                     $item,
-                                    $received
+                                    $received,
+                                    $reference
                                 );
                         }
                     }
@@ -515,16 +608,38 @@ class OrderReturnService
             ]);
 
             if ($return->reason === 'delivery_failed') {
+                $hasDeliveredItems = $order->orderItems()
+                    ->where('delivered_quantity', '>', 0)
+                    ->exists();
+
                 $order->update([
-                    'status' => $order->payment_status === 'paid'
-                        ? 'returned'
+                    'status' => $hasDeliveredItems
+                        ? 'delivered'
+                        : (
+                            $order->payment_status === 'paid'
+                                ? 'returned'
+                                : 'cancelled'
+                        ),
+                    'fulfillment_status' => $hasDeliveredItems
+                        ? 'delivered'
                         : 'cancelled',
-                    'fulfillment_status' => 'cancelled',
                     'fulfillment_completed_at' => now(),
                 ]);
+
+                if (
+                    $hasDeliveredItems &&
+                    $order->payment_status === 'paid'
+                ) {
+                    app(OrderSettlementService::class)->settleOrder(
+                        $order->fresh()
+                    );
+                }
             }
 
-            return $return->fresh(['items.orderItem']);
+            return $return->fresh([
+                'items.orderItem',
+                'order',
+            ]);
         }, 3);
     }
 }

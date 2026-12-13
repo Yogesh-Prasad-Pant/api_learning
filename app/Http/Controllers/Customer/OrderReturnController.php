@@ -19,7 +19,10 @@ class OrderReturnController extends Controller
     public function index(Request $request): JsonResponse
     {
         return response()->json([
-            'data' => OrderReturn::with(['items.orderItem', 'photos'])
+            'data' => OrderReturn::with([
+                'items.orderItem',
+                'photos',
+            ])
                 ->where('customer_id', $request->user()->id)
                 ->latest()
                 ->paginate(15),
@@ -32,7 +35,10 @@ class OrderReturnController extends Controller
         OrderReturnService $service
     ): JsonResponse {
         $data = $request->validate([
-            'reason' => ['required', 'in:damaged,incorrect,defective,change_of_mind'],
+            'reason' => [
+                'required',
+                'in:damaged,incorrect,defective,change_of_mind',
+            ],
             'note' => ['nullable', 'string', 'max:2000'],
             'items' => ['required', 'array', 'min:1'],
             'items.*.order_item_id' => ['required', 'integer'],
@@ -44,23 +50,19 @@ class OrderReturnController extends Controller
         $order = Order::where('user_id', $request->user()->id)
             ->findOrFail($orderId);
 
-        $return = $service->request(
-            $order,
-            $request->user()->id,
-            $data['reason'],
-            $data['note'] ?? null,
-            $data['items']
-        );
-
-        foreach ($request->file('photos', []) as $photo) {
-           $storedPaths = [];
+        $storedPaths = [];
+        $return = null;
 
         try {
+            // Store the photos first. If the request itself fails,
+            // these files can be deleted without leaving a return record.
             foreach ($request->file('photos', []) as $photo) {
                 $path = $photo->store('order-returns', 'public');
 
                 if (!$path) {
-                    throw new \RuntimeException('Return photo upload failed.');
+                    throw new \RuntimeException(
+                        'A return photo could not be uploaded.'
+                    );
                 }
 
                 $storedPaths[] = [
@@ -68,6 +70,14 @@ class OrderReturnController extends Controller
                     'mime_type' => $photo->getMimeType(),
                 ];
             }
+
+            $return = $service->request(
+                $order,
+                $request->user()->id,
+                $data['reason'],
+                $data['note'] ?? null,
+                $data['items']
+            );
 
             DB::transaction(function () use (
                 $return,
@@ -88,7 +98,10 @@ class OrderReturnController extends Controller
                 array_column($storedPaths, 'path')
             );
 
-            $return->delete();
+            // Remove the return if its evidence records could not be saved.
+            if ($return) {
+                $return->delete();
+            }
 
             throw $e;
         }
@@ -97,17 +110,25 @@ class OrderReturnController extends Controller
         $order->shop?->owner?->notify(
             new OrderReturnRequestedNotification($return)
         );
-
         return response()->json([
             'message' => 'Return request submitted for review.',
-            'data' => $return->fresh(['items.orderItem', 'photos']),
+            'data' => $return->fresh([
+                'items.orderItem',
+                'photos',
+            ]),
         ], 201);
     }
-    
-    public function show(Request $request, int $id): JsonResponse
-    {
+
+    public function show(
+        Request $request,
+        int $id
+    ): JsonResponse {
         return response()->json([
-            'data' => OrderReturn::with(['items.orderItem', 'photos', 'order'])
+            'data' => OrderReturn::with([
+                'items.orderItem',
+                'photos',
+                'order',
+            ])
                 ->where('customer_id', $request->user()->id)
                 ->findOrFail($id),
         ]);
