@@ -10,6 +10,7 @@ use Illuminate\Http\JsonResponse;
 use App\Models\Shop;
 use App\Models\Order;
 use Illuminate\Validation\ValidationException;
+use Illuminate\Support\Facades\DB;
 
 
 class ShopController extends Controller
@@ -311,4 +312,29 @@ class ShopController extends Controller
                 : 'Shop is now Closed'
         ]);
     }
+
+    public function updateStatus(Request $request, int $id)
+    {
+        $validated = $request->validate([
+            'status' => ['required', 'in:active,inactive,suspended'],
+        ]);
+
+        $shop = DB::transaction(function () use ($id, $validated) {
+            $shop = Shop::whereKey($id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $shop->status = $validated['status'];
+            $shop->save();
+
+            return $shop;
+        }, 3);
+
+        return response()->json([
+            'status' => 'success',
+            'message' => "Shop status updated to {$shop->status}.",
+            'data' => $shop,
+        ]);
+    }
+
 }

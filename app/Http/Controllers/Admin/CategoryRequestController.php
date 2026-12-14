@@ -121,12 +121,13 @@ class CategoryRequestController extends Controller
             'status' => ['nullable', Rule::in(['pending', 'approved', 'rejected'])],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
         ]);
+        
         $query = CategoryRequest::with([
-            'shop:id,name',
+            'shop:id,shop_name',
             'admin:id,name,email',
             'suggestedParent:id,name',
         ]);
-
+        
         if ($request->has('status')) {
             $query->where('status', $request->status);
         }

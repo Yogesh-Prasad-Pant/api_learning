@@ -10,6 +10,7 @@ use App\Http\Controllers\Admin\ProductController;
 use App\Http\Controllers\Admin\BrandController;
 use App\Http\Controllers\Admin\FulfillmentController;
 use App\Http\Controllers\Admin\DeliveryController;
+use App\Http\Controllers\Admin\ShopController;
 
 Route::middleware(['auth:admin', 'super_admin'])->group(function () {
     Route::get('/super/dashboard', [AdminDashboardController::class, 'superIndex']);
@@ -39,6 +40,7 @@ Route::middleware(['auth:admin', 'super_admin'])->group(function () {
         Route::match(['put', 'post'], '/{category}', [CategoryController::class, 'update']);
         Route::delete('/{category}', [CategoryController::class, 'destroy']);
     });
+    Route::patch('/shops/{id}/status', [ShopController::class, 'updateStatus']);
     Route::prefix('products')->group(function () {
         Route::post('/store', [ProductController::class, 'store']);
         Route::put('/global/{product_id}', [ProductController::class, 'updateGlobalProduct']);

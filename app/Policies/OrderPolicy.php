@@ -56,9 +56,12 @@ class OrderPolicy
     /**
      * Helper method to verify if an order belongs to the admin's active/assigned shop.
      */
+    
     private function belongsToAdminShop(Admin $admin, Order $order): bool
     {
-        // Ensures the order's shop_id matches the logged-in admin's shop_id
-        return $admin->shop_id !== null && (int) $admin->shop_id === (int) $order->shop_id;
+        return $admin->shops()
+            ->whereKey($order->shop_id)
+            ->exists();
     }
+
 }
