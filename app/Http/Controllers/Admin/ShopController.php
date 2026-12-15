@@ -192,38 +192,115 @@ class ShopController extends Controller
     {
         $shop = $request->active_shop;
 
-        // Check whether the shop still has unresolved orders.
-        $hasOutstandingOrders = Order::where('shop_id', $shop->id)
-            ->where(function ($query) {
-                $query->whereIn('status', [
-                    'pending',
-                    'processing',
-                    'shipped',
-                ])
-                ->orWhere('cancel_status', 'pending')
-                ->orWhere('return_status', 'pending')
-                ->orWhere('payment_status', 'partially_refunded')
-                ->orWhere(function ($query) {
-                    $query->where('status', 'delivered')
-                        ->where('payment_status', 'unpaid');
-                });
-            })
-            ->exists();
-
-        // Check whether the shop has an unfinished payout.
-        $hasOutstandingPayouts = \App\Models\PayoutRequest::where('shop_id', $shop->id)
-            ->whereIn('status', ['pending', 'approved'])
-            ->exists();
-
-        if ($hasOutstandingOrders || $hasOutstandingPayouts) {
+        if (!$shop) {
             return response()->json([
                 'status' => 'error',
-                'message' => 'Cannot delete this shop while orders or financial transactions are still unresolved.',
-            ], 422);
+                'message' => 'Shop scope missing.',
+            ], 400);
         }
 
-        // No outstanding obligations: soft-delete the shop.
-        $shop->delete();
+        $result = DB::transaction(function () use ($shop) {
+            $lockedShop = Shop::whereKey($shop->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $shopProductIds = DB::table('shop_products')
+                ->where('shop_id', $lockedShop->id)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->pluck('id');
+
+            $activeFulfillmentStatuses = [
+                'pending',
+                'accepted',
+                'awaiting_customer_approval',
+                'processing',
+                'packed',
+                'ready_for_pickup',
+                'assigned',
+                'picked_up',
+                'in_transit',
+                'out_for_delivery',
+                'return_pending',
+                'returning_to_shop',
+            ];
+
+            $hasOutstandingOrders = Order::where('shop_id', $lockedShop->id)
+                ->where(function ($query) use ($activeFulfillmentStatuses) {
+                    $query->whereIn('status', [
+                        'pending',
+                        'processing',
+                        'shipped',
+                    ])
+                    ->orWhereIn('fulfillment_status', $activeFulfillmentStatuses)
+                    ->orWhere('cancel_status', 'pending')
+                    ->orWhere('return_status', 'pending')
+                    ->orWhere('payment_status', 'partially_refunded')
+                    ->orWhere(function ($query) {
+                        $query->where('status', 'delivered')
+                            ->where('payment_status', 'unpaid');
+                    });
+                })
+                ->exists();
+
+            $hasOutstandingReturns = DB::table('order_returns as r')
+                ->join('orders as o', 'o.id', '=', 'r.order_id')
+                ->where('o.shop_id', $lockedShop->id)
+                ->whereNotIn('r.status', ['completed', 'rejected'])
+                ->exists();
+
+            $hasOutstandingRefunds = DB::table('payment_refunds as pr')
+                ->join('orders as o', 'o.id', '=', 'pr.order_id')
+                ->where('o.shop_id', $lockedShop->id)
+                ->where('pr.status', '!=', 'completed')
+                ->exists();
+
+            $hasOutstandingPayouts = DB::table('payout_requests')
+                ->where('shop_id', $lockedShop->id)
+                ->whereIn('status', ['pending', 'approved'])
+                ->exists();
+
+            $hasActiveReservations = $shopProductIds->isNotEmpty()
+                && DB::table('stock_reservations')
+                    ->whereIn('shop_product_id', $shopProductIds)
+                    ->where('status', 'active')
+                    ->where('expires_at', '>', now())
+                    ->exists();
+
+            $hasUnresolvedPayments = $shopProductIds->isNotEmpty()
+                && DB::table('checkout_group_items as cgi')
+                    ->join('checkout_groups as cg', 'cg.id', '=', 'cgi.checkout_group_id')
+                    ->join('payments as p', 'p.checkout_group_id', '=', 'cg.id')
+                    ->whereIn('cgi.shop_product_id', $shopProductIds)
+                    ->whereIn('p.status', [
+                        'pending',
+                        'initiating',
+                        'reconciliation_required',
+                    ])
+                    ->exists();
+
+            if (
+                $hasOutstandingOrders ||
+                $hasOutstandingReturns ||
+                $hasOutstandingRefunds ||
+                $hasOutstandingPayouts ||
+                $hasActiveReservations ||
+                $hasUnresolvedPayments
+            ) {
+                return false;
+            }
+
+            $lockedShop->delete();
+
+            return true;
+        }, 3);
+
+        if (!$result) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Cannot delete this shop while orders, returns, refunds, payouts, reservations, or payments remain unresolved.',
+            ], 422);
+        }
 
         return response()->json([
             'status' => 'success',

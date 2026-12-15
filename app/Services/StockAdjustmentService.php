@@ -29,7 +29,8 @@ class StockAdjustmentService
                 return $existing;
             }
 
-            $product = ShopProduct::whereKey($item->shop_product_id)
+            $product = ShopProduct::withTrashed()
+                ->whereKey($item->shop_product_id)
                 ->lockForUpdate()
                 ->firstOrFail();
 

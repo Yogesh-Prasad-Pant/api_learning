@@ -815,7 +815,18 @@ class ProductController extends Controller
 
         try {
             DB::transaction(function () use ($request, $shopProduct, $shopId, $productId) {
-                $shopProduct->delete();
+                $lockedShopProduct = ShopProduct::whereKey($shopProduct->id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                if ($this->hasUnresolvedCheckoutForShopProducts([$lockedShopProduct->id])) {
+                    throw ValidationException::withMessages([
+                        'product' => [
+                            'This product cannot be removed while a checkout, reservation, or payment is unresolved.',
+                        ],
+                    ]);
+                }
+                $lockedShopProduct->delete();
 
                 $usedByOtherShops = ShopProduct::where('product_id', $productId)
                     ->where('shop_id', '!=', $shopId)
@@ -845,7 +856,13 @@ class ProductController extends Controller
                 'message' => 'Product successfully removed from your shop inventory and processed for catalog cleanup.'
             ]);
 
-        } catch (Exception $e) {
+        } catch (ValidationException $e) {
+            return response()->json([
+                    'status' => 'error',
+                    'message' => 'Product deletion blocked.',
+                    'errors' => $e->errors(),
+            ], 422);
+        }catch (Exception $e) {
             return response()->json([
                 'status'  => 'error',
                 'message' => 'An unexpected server error occurred while deleting the product.'
@@ -867,7 +884,6 @@ class ProductController extends Controller
             ], 404);
         }
 
-        
         $isCreator = $activeShopId 
             && (int) $product->shop_id === (int) $activeShopId 
             && (int) $product->creator_id === (int) $admin->id;
@@ -886,6 +902,19 @@ class ProductController extends Controller
 
             
                 if ($isSuperAdmin) {
+                    $shopProductIds = ShopProduct::where('product_id', $product_id)
+                        ->orderBy('id')
+                        ->lockForUpdate()
+                        ->pluck('id')
+                        ->all();
+
+                    if ($this->hasUnresolvedCheckoutForShopProducts($shopProductIds)) {
+                        throw ValidationException::withMessages([
+                            'product' => [
+                                'This global product cannot be removed while its shop listings have unresolved checkouts or payments.',
+                            ],
+                        ]);
+                    }
                     $product->delete();
                     ShopProduct::where('product_id', $product_id)->delete();
                     return;
@@ -894,7 +923,23 @@ class ProductController extends Controller
                 $usedByOtherShops = ShopProduct::where('product_id', $product_id)
                     ->where('shop_id', '!=', $activeShopId)
                     ->exists();
+                $listingsToRemove = ShopProduct::where('product_id', $product_id)
+                    ->when(
+                        $usedByOtherShops,
+                        fn ($query) => $query->where('shop_id', $activeShopId)
+                    )
+                    ->orderBy('id')
+                    ->lockForUpdate()
+                    ->pluck('id')
+                    ->all();
 
+                if ($this->hasUnresolvedCheckoutForShopProducts($listingsToRemove)) {
+                    throw ValidationException::withMessages([
+                        'product' => [
+                            'This product listing cannot be removed while a checkout, reservation, or payment is unresolved.',
+                        ],
+                    ]);
+                }
                 if ($usedByOtherShops) {
 
                     $superAdminId = Admin::where('role', Admin::ROLE_SUPER_ADMIN)->value('id');
@@ -929,7 +974,13 @@ class ProductController extends Controller
                 'message' => $message
             ], 200);
 
-        } catch (Exception $e) {
+        } catch (ValidationException $e) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Product deletion blocked.',
+                'errors' => $e->errors(),
+            ], 422);
+        }catch (Exception $e) {
             return response()->json([
                 'status'  => 'error',
                 'message' => 'An unexpected server error occurred.'
@@ -979,7 +1030,14 @@ class ProductController extends Controller
 
                 $localImagePath = $shopProduct->local_image;
 
-                
+                $lockedShopProduct = ShopProduct::withTrashed()
+                    ->whereKey($shopProduct->id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                if ($this->hasInventoryReferences([$lockedShopProduct->id])) {
+                    throw new \Exception('LOCAL_INVENTORY_REFERENCE_RESTRICTION');
+                }
                 $shopProduct->forceDelete();
 
                 if ($localImagePath) {
@@ -1022,6 +1080,12 @@ class ProductController extends Controller
             ], 200);
 
         } catch (Exception $e) {
+            if ($e->getMessage() === 'LOCAL_INVENTORY_REFERENCE_RESTRICTION') {
+                return response()->json([
+                    'status'  => 'error',
+                    'message' => 'Cannot permanently delete this product because historical customer orders depend on it.'
+                ], 422);
+            }
             return response()->json([
                 'status'  => 'error',
                 'message' => 'An unexpected server error occurred during permanent deletion.'
@@ -1101,7 +1165,9 @@ class ProductController extends Controller
                     // Delete ONLY creator local inventory & media
                     if ($localShopProduct) {
                         $localImage = $localShopProduct->local_image;
-
+                        if ($this->hasInventoryReferences([$localShopProduct->id])) {
+                            throw new \Exception('LOCAL_INVENTORY_REFERENCE_RESTRICTION');
+                        }
                         $localShopProduct->forceDelete();
 
                         if ($localImage) {
@@ -1129,7 +1195,16 @@ class ProductController extends Controller
                     ->whereNotNull('local_image')
                     ->pluck('local_image')
                     ->toArray();
+                $shopProductIds = ShopProduct::withTrashed()
+                    ->where('product_id', $product_id)
+                    ->orderBy('id')
+                    ->lockForUpdate()
+                    ->pluck('id')
+                    ->all();
 
+                if ($this->hasInventoryReferences($shopProductIds)) {
+                    throw new \Exception('GLOBAL_INVENTORY_REFERENCE_RESTRICTION');
+                }
                 ShopProduct::withTrashed()
                     ->where('product_id', $product_id)
                     ->forceDelete();
@@ -1159,6 +1234,19 @@ class ProductController extends Controller
             ], 200);
 
         } catch (\Exception $e) {
+            if ($e->getMessage() === 'LOCAL_INVENTORY_REFERENCE_RESTRICTION') {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => 'Cannot permanently remove this shop listing because inventory history depends on it.',
+                ], 422);
+            }
+
+            if ($e->getMessage() === 'GLOBAL_INVENTORY_REFERENCE_RESTRICTION') {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => 'Cannot permanently delete this global product because inventory records depend on its shop listings.',
+                ], 422);
+            }
             if ($e->getMessage() === 'LOCAL_ORDER_RESTRICTION') {
                 return response()->json([
                     'status'  => 'error',
@@ -1179,7 +1267,59 @@ class ProductController extends Controller
             ], 500);
         }
     }
-    private function purgeFiles(?string ...$files): void
+   
+    private function hasUnresolvedCheckoutForShopProducts(array $shopProductIds): bool
+    {
+        $shopProductIds = array_values(array_unique($shopProductIds));
+
+        if (empty($shopProductIds)) {
+            return false;
+        }
+
+        $hasActiveReservations = DB::table('stock_reservations')
+            ->whereIn('shop_product_id', $shopProductIds)
+            ->where('status', 'active')
+            ->where('expires_at', '>', now())
+            ->exists();
+
+        if ($hasActiveReservations) {
+            return true;
+        }
+
+        return DB::table('checkout_group_items as cgi')
+            ->join('checkout_groups as cg', 'cg.id', '=', 'cgi.checkout_group_id')
+            ->join('payments as p', 'p.checkout_group_id', '=', 'cg.id')
+            ->whereIn('cgi.shop_product_id', $shopProductIds)
+            ->whereIn('p.status', [
+                'pending',
+                'initiating',
+                'reconciliation_required',
+            ])
+            ->exists();
+    }
+
+    private function hasInventoryReferences(array $shopProductIds): bool
+    {
+        $shopProductIds = array_values(array_unique($shopProductIds));
+
+        if (empty($shopProductIds)) {
+            return false;
+        }
+
+        return DB::table('order_items')
+            ->whereIn('shop_product_id', $shopProductIds)
+            ->exists()
+            || DB::table('checkout_group_items')
+                ->whereIn('shop_product_id', $shopProductIds)
+                ->exists()
+            || DB::table('stock_reservations')
+                ->whereIn('shop_product_id', $shopProductIds)
+                ->exists()
+            || DB::table('stock_adjustments')
+                ->whereIn('shop_product_id', $shopProductIds)
+                ->exists();
+    }
+     private function purgeFiles(?string ...$files): void
     {
             foreach ($files as $file) {
                 if ($file && Storage::disk('public')->exists($file)) {

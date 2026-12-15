@@ -280,10 +280,6 @@ class AdminManagementController extends Controller
                 ->pluck('id');
 
             // Prevent new orders while the account is being closed.
-            $lockedAdmin->shops()->update([
-                'status' => 'inactive',
-                'is_open' => false,
-            ]);
 
             $activeFulfillmentStatuses = [
                 'pending',
@@ -315,13 +311,71 @@ class AdminManagementController extends Controller
                         );
                     })
                     ->exists();
+            $hasOutstandingReturns = $shopIds->isNotEmpty()
+                && DB::table('order_returns as r')
+                    ->join('orders as o', 'o.id', '=', 'r.order_id')
+                    ->whereIn('o.shop_id', $shopIds)
+                    ->whereNotIn('r.status', ['completed', 'rejected'])
+                    ->exists();
 
-            if ($hasActiveOrders) {
+            $hasOutstandingRefunds = $shopIds->isNotEmpty()
+                && DB::table('payment_refunds as pr')
+                    ->join('orders as o', 'o.id', '=', 'pr.order_id')
+                    ->whereIn('o.shop_id', $shopIds)
+                    ->where('pr.status', '!=', 'completed')
+                    ->exists();
+
+            $hasOutstandingPayouts = $shopIds->isNotEmpty()
+                && DB::table('payout_requests')
+                    ->whereIn('shop_id', $shopIds)
+                    ->whereIn('status', ['pending', 'approved'])
+                    ->exists();
+
+            $shopProductIds = $shopIds->isNotEmpty()
+                ? DB::table('shop_products')
+                    ->whereIn('shop_id', $shopIds)
+                    ->orderBy('id')
+                    ->lockForUpdate()
+                    ->pluck('id')
+                : collect();
+
+            $hasActiveReservations = $shopProductIds->isNotEmpty()
+                && DB::table('stock_reservations')
+                    ->whereIn('shop_product_id', $shopProductIds)
+                    ->where('status', 'active')
+                    ->where('expires_at', '>', now())
+                    ->exists();
+
+            $hasUnresolvedPayments = $shopProductIds->isNotEmpty()
+                && DB::table('checkout_group_items as cgi')
+                    ->join('checkout_groups as cg', 'cg.id', '=', 'cgi.checkout_group_id')
+                    ->join('payments as p', 'p.checkout_group_id', '=', 'cg.id')
+                    ->whereIn('cgi.shop_product_id', $shopProductIds)
+                    ->whereIn('p.status', [
+                        'pending',
+                        'initiating',
+                        'reconciliation_required',
+                    ])
+                    ->exists();
+            if (
+                $hasActiveOrders ||
+                $hasOutstandingReturns ||
+                $hasOutstandingRefunds ||
+                $hasOutstandingPayouts ||
+                $hasActiveReservations ||
+                $hasUnresolvedPayments
+            ) {
                 return [
                     'blocked' => true,
                     'admin' => $lockedAdmin,
                 ];
             }
+
+            // All obligations are clear. Now take the shops offline.
+            $lockedAdmin->shops()->update([
+                'status' => 'inactive',
+                'is_open' => false,
+            ]);
 
             $lockedAdmin->delete();
 
@@ -337,7 +391,7 @@ class AdminManagementController extends Controller
         if ($result['blocked']) {
             return response()->json([
                 'status' => 'warning',
-                'message' => 'Your shops have been taken offline, but this account still has active orders. Complete or cancel those orders before deleting the account.',
+                'message' => 'This account cannot be deleted while orders, returns, refunds, payouts, reservations, or payments remain unresolved. Resolve those obligations first.',
             ], 409);
         }
 
