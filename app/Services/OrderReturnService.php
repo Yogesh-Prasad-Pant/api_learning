@@ -496,10 +496,35 @@ class OrderReturnService
 
             $payment = null;
 
+            // Online orders must have successful payment before
+            // their return inspection can be completed.
             if (
                 $order->payment_method === 'online' &&
-                $order->payment_status === 'paid'
+                $order->payment_status !== 'paid'
             ) {
+                throw ValidationException::withMessages([
+                    'payment' => [
+                        'An online order must be paid before return inspection.',
+                    ],
+                ]);
+            }
+
+            // A normal COD return is possible only after COD collection.
+            // Delivery-failure COD returns are different because the
+            // undelivered amount was never collected.
+            if (
+                $order->payment_method === 'cod' &&
+                $return->reason !== 'delivery_failed' &&
+                $order->payment_status !== 'paid'
+            ) {
+                throw ValidationException::withMessages([
+                    'payment' => [
+                        'COD payment must be collected before processing a customer return.',
+                    ],
+                ]);
+            }
+
+            if ($order->payment_method === 'online') {
                 $allocation = PaymentAllocation::where(
                     'order_id',
                     $order->id
@@ -522,6 +547,7 @@ class OrderReturnService
                     ]);
                 }
             }
+
 
             $refundTotal = 0;
 
