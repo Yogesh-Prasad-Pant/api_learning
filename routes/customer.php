@@ -65,11 +65,12 @@ Route::middleware(['auth:sanctum', 'customer.only'])->group(function () {
 
     Route::prefix('orders')->group(function () {
         Route::get('/', [CustomerOrderController::class, 'index']);
-        Route::get('/{id}', [CustomerOrderController::class, 'show']);
-        Route::post('/{id}/quantity-decisions', [CustomerOrderController::class, 'resolveQuantityDecisions',]);
-        Route::post('/{orderId}/returns', [OrderReturnController::class, 'store',]);
         Route::get('/returns', [OrderReturnController::class, 'index']);
         Route::get('/returns/{id}', [OrderReturnController::class, 'show']);
+        Route::post('/{orderId}/returns', [OrderReturnController::class, 'store',]);
+        Route::post('/{id}/quantity-decisions', [CustomerOrderController::class, 'resolveQuantityDecisions',]);
+        Route::get('/{id}', [CustomerOrderController::class, 'show']);
+        
     });
     
 });
