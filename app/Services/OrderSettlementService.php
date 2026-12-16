@@ -50,8 +50,9 @@ class OrderSettlementService
         }, 3);
     }
 
+    
     /**
-     * Reverse vendor earnings for an approved shop-responsible return.
+     * Reverse vendor earnings for returned or undelivered quantities.
      *
      * The reference key must uniquely identify the return item.
      */
@@ -59,7 +60,9 @@ class OrderSettlementService
         Order $order,
         OrderItem $item,
         int $quantity,
-        string $referenceKey
+        string $referenceKey,
+        string $responsibility,
+        string $reason
     ): void {
         if ($quantity < 1) {
             return;
@@ -69,7 +72,9 @@ class OrderSettlementService
             $order,
             $item,
             $quantity,
-            $referenceKey
+            $referenceKey,
+            $responsibility,
+            $reason
         ) {
             $lockedOrder = Order::whereKey($order->id)
                 ->lockForUpdate()
@@ -91,7 +96,7 @@ class OrderSettlementService
             if ($quantity > (int) $lockedItem->quantity) {
                 throw ValidationException::withMessages([
                     'quantity' => [
-                        'Return quantity exceeds the original order quantity.',
+                        'Adjustment quantity exceeds the original order quantity.',
                     ],
                 ]);
             }
@@ -126,13 +131,13 @@ class OrderSettlementService
                 'commission_reduction' => $commissionReduction,
                 'vendor_reduction' => $vendorReduction,
                 'cod_reduction' => 0,
-                'responsibility' => 'shop',
-                'reason' => 'Approved shop-responsible return',
+                'responsibility' => $responsibility,
+                'reason' => $reason,
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);
 
-            // Only reverse the actual shop balance if it was credited before.
+            // If earnings were already credited, reverse the vendor balance.
             if ($lockedOrder->is_credited) {
                 $shop = Shop::whereKey($lockedOrder->shop_id)
                     ->lockForUpdate()
@@ -169,6 +174,7 @@ class OrderSettlementService
             ]);
         }, 3);
     }
+
 
     /**
      * Full vendor settlement reversal.

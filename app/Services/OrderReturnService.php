@@ -686,21 +686,39 @@ class OrderReturnService
                     $refundTotal += $refund;
                 }
 
-                // Vendor settlement adjustment is independent of refund creation.
-                // This also handles shop-responsible COD delivery failures,
-                // where the undelivered amount was never collected.
-                if (
-                    $responsibility === 'shop' &&
-                    $received > 0
-                ) {
+                
+                /*
+                 * Vendor earnings must exclude undelivered quantities,
+                 * regardless of who was responsible for delivery failure.
+                 *
+                 * For normal customer returns, vendor earnings are reversed
+                 * only when the shop is responsible.
+                 */
+                $vendorAdjustmentQuantity = 0;
+
+                if ($return->reason === 'delivery_failed') {
+                    // These quantities were never delivered to the customer.
+                    // Use approved quantity, not received quantity.
+                    $vendorAdjustmentQuantity = (int) $returnItem->approved_quantity;
+                } elseif ($responsibility === 'shop') {
+                    // Normal approved return: reverse the received quantity.
+                    $vendorAdjustmentQuantity = $received;
+                }
+
+                if ($vendorAdjustmentQuantity > 0) {
                     app(OrderSettlementService::class)
                         ->reverseVendorEarningForReturn(
                             $order,
                             $item,
-                            $received,
-                            $reference
+                            $vendorAdjustmentQuantity,
+                            $reference,
+                            $responsibility,
+                            $return->reason === 'delivery_failed'
+                                ? 'Undelivered quantity - delivery failure'
+                                : 'Approved shop-responsible return'
                         );
                 }
+
 
             }
 
