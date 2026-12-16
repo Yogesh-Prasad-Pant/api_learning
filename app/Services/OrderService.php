@@ -246,7 +246,13 @@ class OrderService
             $requiredQuantities = $items
                 ->groupBy('shop_product_id')
                 ->map(fn ($rows) => (int) $rows->sum('quantity'));
+            $now = now();
 
+            $reservations = StockReservation::query()
+                ->where('checkout_group_id', $group->id)
+                ->lockForUpdate()
+                ->get();
+                
             $shopProducts = ShopProduct::query()
                 ->with(['product.category', 'shop.owner'])
                 ->whereIn('id', $requiredQuantities->keys())
@@ -260,13 +266,6 @@ class OrderService
                     'stock' => ['One or more products are no longer available.'],
                 ]);
             }
-
-            $now = now();
-
-            $reservations = StockReservation::query()
-                ->where('checkout_group_id', $group->id)
-                ->lockForUpdate()
-                ->get();
 
             $groupReservedQuantities = $reservations
                 ->where('status', 'active')

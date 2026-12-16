@@ -467,6 +467,23 @@ class OrderFulfillmentService
             ->chunkById(100, function ($items) {
                 foreach ($items as $row) {
                     DB::transaction(function () use ($row) {
+                        // Always lock the order before its items.
+                        $order = Order::whereKey($row->order_id)
+                            ->lockForUpdate()
+                            ->first();
+
+                        if (!$order) {
+                            return;
+                        }
+
+                        $item = OrderItem::whereKey($row->id)
+                            ->where('order_id', $order->id)
+                            ->lockForUpdate()
+                            ->first();
+
+                        if (!$item || $item->customer_decision !== 'pending') {
+                            return;
+                        }
                         $item = OrderItem::whereKey($row->id)
                             ->lockForUpdate()
                             ->first();

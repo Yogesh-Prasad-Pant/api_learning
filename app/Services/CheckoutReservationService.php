@@ -501,7 +501,10 @@ class CheckoutReservationService
                             'released_at' => $now,
                         ]);
                     });
-
+                $group->update([
+                    'status' => 'expired',
+                    'expires_at' => null,
+                ]);
                 // Preserve any orders already created for this group.
                  $this->syncCheckoutStatus($checkout);
             }, 3);
