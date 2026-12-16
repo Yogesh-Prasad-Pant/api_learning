@@ -71,7 +71,7 @@ class CheckoutPreparationService
                 return [
                     'shop_id' => $shopId,
                     'shop_name' => $shop?->shop_name ?? 'Unknown Shop',
-
+                    'accepted_payment_methods' => $paymentMethods,
                     'available_checkout_methods' => $availableCheckoutMethods,
 
                     'subtotal' => round($subtotal, 2),

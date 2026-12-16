@@ -106,6 +106,61 @@ class CheckoutReservationService
                 }
             }
 
+            // Verify that existing active groups still have matching reservation records.
+            $activeGroups->load('items');
+
+            foreach ($activeGroups as $group) {
+                if ($group->items->isEmpty()) {
+                    throw ValidationException::withMessages([
+                        'checkout_group' => [
+                            'An active checkout group contains no items.',
+                        ],
+                    ]);
+                }
+
+                $requiredQuantities = $group->items
+                    ->groupBy('shop_product_id')
+                    ->map(fn ($items) => (int) $items->sum('quantity'));
+
+                $reservations = StockReservation::query()
+                    ->where('checkout_group_id', $group->id)
+                    ->where('status', 'active')
+                    ->where('expires_at', '>', $now)
+                    ->orderBy('shop_product_id')
+                    ->orderBy('id')
+                    ->lockForUpdate()
+                    ->get();
+
+                $reservedQuantities = $reservations
+                    ->groupBy('shop_product_id')
+                    ->map(fn ($rows) => (int) $rows->sum('quantity'));
+
+                if (
+                    $reservations->isEmpty() ||
+                    $requiredQuantities->count() !== $reservedQuantities->count()
+                ) {
+                    throw ValidationException::withMessages([
+                        'reservation' => [
+                            'An existing checkout reservation is inconsistent. Please contact support.',
+                        ],
+                    ]);
+                }
+
+                foreach ($requiredQuantities as $productId => $quantity) {
+                    if (
+                        (int) ($reservedQuantities[$productId] ?? 0) !==
+                        (int) $quantity
+                    ) {
+                        throw ValidationException::withMessages([
+                            'reservation' => [
+                                'An existing checkout reservation does not match its items.',
+                            ],
+                        ]);
+                    }
+                }
+            }
+
+
             // If no group needs a new reservation, return the existing state.
             if ($groupsToReserve->isEmpty()) {
                 if ($activeGroups->isNotEmpty()) {
@@ -137,18 +192,38 @@ class CheckoutReservationService
                 ]);
             }
 
-            // Validate every item in every group being reserved.
-            foreach ($groupsToReserve as $group) {
-                if ($group->items->isEmpty()) {
-                    throw ValidationException::withMessages([
-                        'checkout' => [
-                            'One of the payment groups contains no products.',
-                        ],
-                    ]);
-                }
 
+            // Combine quantities for the same shop product across groups
+            // that need new reservations.
+            $quantities = $allItems
+                ->groupBy('shop_product_id')
+                ->map(fn ($items) => (int) $items->sum('quantity'));
+
+            $productIds = $quantities->keys()->sort()->values();
+
+            // Lock every relevant inventory row in a consistent order.
+            $products = ShopProduct::query()
+                ->whereIn('id', $productIds)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get()
+                ->keyBy('id');
+
+            if ($products->count() !== $productIds->count()) {
+                throw ValidationException::withMessages([
+                    'stock' => ['One or more products no longer exist.'],
+                ]);
+            }
+            // Load current shop and product information after acquiring inventory locks.
+            $products->load([
+                'shop',
+                'product.category',
+            ]);
+
+            // Revalidate every checkout item using the locked inventory records.
+            foreach ($groupsToReserve as $group) {
                 foreach ($group->items as $item) {
-                    $product = $item->shopProduct;
+                    $product = $products->get($item->shop_product_id);
                     $shop = $product?->shop;
 
                     if (!$product || !$shop || !$product->product) {
@@ -167,7 +242,6 @@ class CheckoutReservationService
                         ]);
                     }
 
-                    // Validate the checkout category against shop-level support.
                     if (!$shop->supportsCheckoutGroup($group->payment_method)) {
                         throw ValidationException::withMessages([
                             'payment_method' => [
@@ -197,27 +271,6 @@ class CheckoutReservationService
                 }
             }
 
-            // Combine quantities for the same shop product across groups
-            // that need new reservations.
-            $quantities = $allItems
-                ->groupBy('shop_product_id')
-                ->map(fn ($items) => (int) $items->sum('quantity'));
-
-            $productIds = $quantities->keys()->sort()->values();
-
-            // Lock every relevant inventory row in a consistent order.
-            $products = ShopProduct::query()
-                ->whereIn('id', $productIds)
-                ->orderBy('id')
-                ->lockForUpdate()
-                ->get()
-                ->keyBy('id');
-
-            if ($products->count() !== $productIds->count()) {
-                throw ValidationException::withMessages([
-                    'stock' => ['One or more products no longer exist.'],
-                ]);
-            }
 
             // Count active reservations belonging to all customers.
             // This includes reservations from other active groups.
@@ -312,16 +365,7 @@ class CheckoutReservationService
                 ]);
             }
 
-            // Preserve partial completion when another group has completed.
-            $hasCompletedGroup = $groups->contains(
-                fn ($group) => $group->status === 'completed'
-            );
-
-            $checkout->update([
-                'status' => $hasCompletedGroup
-                    ? 'partially_completed'
-                    : 'reserved',
-            ]);
+            $this->syncCheckoutStatus($checkout);
 
             return $checkout->fresh([
                 'groups.stockReservations',
@@ -375,13 +419,7 @@ class CheckoutReservationService
                 }
             }
 
-            $hasCompletedGroup = $groups->contains(
-                fn ($group) => $group->status === 'completed'
-            );
-
-            $checkout->update([
-                'status' => $hasCompletedGroup ? 'partially_completed' : 'draft',
-            ]);
+            $this->syncCheckoutStatus($checkout);
 
             return $checkout->fresh([
                 'groups.stockReservations',
@@ -465,38 +503,64 @@ class CheckoutReservationService
                     });
 
                 // Preserve any orders already created for this group.
-                // Payment reconciliation will be handled in Workflow 4.
-                $group->update([
-                    'status' => 'expired',
-                ]);
-                
-                // Recalculate checkout status without affecting other groups.
-                $statuses = $checkout->groups()->pluck('status');
-
-                if ($statuses->every(fn ($status) => $status === 'completed')) {
-                    $checkout->update([
-                        'status' => 'completed',
-                        'completed_at' => $checkout->completed_at ?? $now,
-                    ]);
-                } elseif ($statuses->contains('completed')) {
-                    $checkout->update([
-                        'status' => 'partially_completed',
-                    ]);
-                } elseif ($statuses->contains(fn ($status) =>
-                    in_array($status, ['reserved', 'pending_payment'], true)
-                )) {
-                    $checkout->update([
-                        'status' => 'reserved',
-                    ]);
-                } elseif ($statuses->every(fn ($status) =>
-                    in_array($status, ['expired', 'cancelled'], true)
-                )) {
-                    $checkout->update([
-                        'status' => 'draft',
-                    ]);
-                }
-                            }, 3);
+                 $this->syncCheckoutStatus($checkout);
+            }, 3);
         }
     }
+
+
+/**
+ * Recalculate checkout status from the current payment-group states.
+ */
+    private function syncCheckoutStatus(Checkout $checkout): void
+    {
+        $statuses = $checkout->groups()->pluck('status');
+
+        if ($statuses->isEmpty()) {
+            return;
+        }
+
+        if ($statuses->every(fn ($status) => $status === 'completed')) {
+            $checkout->update([
+                'status' => 'completed',
+                'completed_at' => $checkout->completed_at ?? now(),
+            ]);
+
+            return;
+        }
+
+        if ($statuses->contains('completed')) {
+            $checkout->update([
+                'status' => 'partially_completed',
+            ]);
+
+            return;
+        }
+
+        if ($statuses->contains(fn ($status) =>
+            in_array($status, ['reserved', 'pending_payment'], true)
+        )) {
+            $checkout->update([
+                'status' => 'reserved',
+            ]);
+
+            return;
+        }
+
+        if ($statuses->every(fn ($status) => $status === 'cancelled')) {
+            $checkout->update([
+                'status' => 'cancelled',
+                'cancelled_at' => $checkout->cancelled_at ?? now(),
+            ]);
+
+            return;
+        }
+
+        // Pending, expired, or mixed unfinished groups have no active reservation.
+        $checkout->update([
+            'status' => 'draft',
+        ]);
+    }
+
 
 }
