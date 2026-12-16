@@ -72,7 +72,7 @@ class CheckoutPreparationService
                     'shop_id' => $shopId,
                     'shop_name' => $shop?->shop_name ?? 'Unknown Shop',
 
-                    'accepted_payment_methods' => $paymentMethods,
+                    'available_checkout_methods' => $availableCheckoutMethods,
 
                     'subtotal' => round($subtotal, 2),
 
@@ -80,7 +80,7 @@ class CheckoutPreparationService
                         ? $shop->canAcceptOrders()
                         : false,
 
-                    'items' => $items->map(function ($item) use ($reservedQuantities) {
+                    'items' => $items->map(function ($item) use ($reservedQuantities, $cartQuantities) {
 
                         $shopProduct = $item->shopProduct;
                         $requestedQuantity = (int) (
@@ -126,7 +126,6 @@ class CheckoutPreparationService
             'cart_id' => $cart->id,
             'grand_total' => round($shops->sum('subtotal'), 2),
             'shops' => $shops,
-            'available_checkout_methods' => $availableCheckoutMethods,
         ];
     }
     public function prepare(Request $request): array
