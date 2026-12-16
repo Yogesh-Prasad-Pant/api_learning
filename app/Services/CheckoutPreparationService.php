@@ -28,6 +28,9 @@ class CheckoutPreparationService
             ->filter()
             ->unique()
             ->values();
+        $cartQuantities = $cart->items
+            ->groupBy('shop_product_id')
+            ->map(fn ($items) => (int) $items->sum('quantity'));
 
         // Calculate quantities held by active, unexpired reservations.
         $reservedQuantities = StockReservation::query()
@@ -40,7 +43,7 @@ class CheckoutPreparationService
 
         $shops = $cart->items
             ->groupBy('shop_id')
-            ->map(function ($items, $shopId) use ($reservedQuantities) {
+            ->map(function ($items, $shopId) use ($reservedQuantities, $cartQuantities) {
 
                 $shop = $items->first()->shop;
 
@@ -52,6 +55,18 @@ class CheckoutPreparationService
                 $paymentMethods = $shop
                     ? $shop->supportedPaymentMethods()
                     : ['not_supported'];
+                $availableCheckoutMethods = [];
+
+                if (
+                    in_array('esewa', $paymentMethods, true) ||
+                    in_array('khalti', $paymentMethods, true)
+                ) {
+                    $availableCheckoutMethods[] = 'online';
+                }
+
+                if (in_array('cod', $paymentMethods, true)) {
+                    $availableCheckoutMethods[] = 'cod';
+                }
 
                 return [
                     'shop_id' => $shopId,
@@ -68,7 +83,17 @@ class CheckoutPreparationService
                     'items' => $items->map(function ($item) use ($reservedQuantities) {
 
                         $shopProduct = $item->shopProduct;
+                        $requestedQuantity = (int) (
+                            $cartQuantities[$item->shop_product_id] ?? $item->quantity
+                        );
 
+                        $availableStock = $shopProduct
+                            ? max(
+                                0,
+                                (int) $shopProduct->stock -
+                                (int) ($reservedQuantities[$item->shop_product_id] ?? 0)
+                            )
+                            : 0;
                         return [
                             'cart_item_id' => $item->id,
                             'shop_product_id' => $item->shop_product_id,
@@ -85,20 +110,13 @@ class CheckoutPreparationService
                                     2
                                 )
                                 : 0,
-                            'available_stock' => $shopProduct
-                            ? max(
-                                0,
-                                (int) $shopProduct->stock -
-                                (int) ($reservedQuantities[$item->shop_product_id] ?? 0)
-                            )
-                            : 0,
+                            'cart_requested_quantity' => $requestedQuantity,
 
-                        'available' => $shopProduct
-                            && $shopProduct->is_available
-                            && (
-                                (int) $shopProduct->stock -
-                                (int) ($reservedQuantities[$item->shop_product_id] ?? 0)
-                            ) >= (int) $item->quantity,
+                            'available_stock' => $availableStock,
+
+                            'available' => $shopProduct
+                                && $shopProduct->is_available
+                                && $availableStock >= $requestedQuantity,
                         ];
                     })->values(),
                 ];
@@ -108,19 +126,23 @@ class CheckoutPreparationService
             'cart_id' => $cart->id,
             'grand_total' => round($shops->sum('subtotal'), 2),
             'shops' => $shops,
+            'available_checkout_methods' => $availableCheckoutMethods,
         ];
     }
     public function prepare(Request $request): array
     {
         $preview = $this->preview($request);
 
-        $selectedMethods = $request->input('payment_methods', []);
+        $validated = $request->validate([
+            'payment_methods' => ['sometimes', 'array'],
+            'payment_methods.*' => [
+                'required',
+                'string',
+                'in:online,cod',
+            ],
+        ]);
 
-        if (!is_array($selectedMethods)) {
-            throw ValidationException::withMessages([
-                'payment_methods' => ['Payment methods must be an array.'],
-            ]);
-        }
+        $selectedMethods = $validated['payment_methods'] ?? [];
 
         // Reject payment selections for shops that are not in this cart.
         $cartShopIds = collect($preview['shops'])
@@ -200,11 +222,22 @@ class CheckoutPreparationService
             * - Online, if supported.
             * - Otherwise COD.
             *
-            * When both are supported, Online is the default.
+            * If the user has provided a selection, we will validate it against the shop's support.
             */
-            $defaultMethod = $supportsOnline ? 'online' : 'cod';
 
-            $paymentMethod = $providedMethod ?? $defaultMethod;
+            if ($providedMethod === null) {
+                if (count($shop['available_checkout_methods']) !== 1) {
+                    throw ValidationException::withMessages([
+                        "payment_methods.{$shopId}" => [
+                            "Please choose a checkout method for {$shop['shop_name']}.",
+                        ],
+                    ]);
+                }
+
+                $paymentMethod = $shop['available_checkout_methods'][0];
+            } else {
+                $paymentMethod = $providedMethod;
+            }
 
             // Only online and cod are valid checkout group categories.
             if (!in_array($paymentMethod, ['online', 'cod'], true)) {
@@ -259,12 +292,42 @@ class CheckoutPreparationService
             'shipping_address' => 'required|array',
             'billing_address' => 'nullable|array',
             'customer_note' => 'nullable|string|max:1000',
-            'payment_methods' => 'nullable|array',
+            'payment_methods' => 'sometimes|array',
+            'payment_methods.*' => 'required|string|in:online,cod',
         ]);
 
         return DB::transaction(function () use ($request, $validated) {
 
-            // Rebuild the groups using the current cart data.
+            // Lock the cart while creating its checkout snapshot.
+            $cart = $this->cartService->getOrCreateCart($request);
+
+            $lockedCart = Cart::query()
+                ->whereKey($cart->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $cartItems = $lockedCart->items()
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            $productIds = $cartItems
+                ->pluck('shop_product_id')
+                ->filter()
+                ->unique()
+                ->sort()
+                ->values();
+
+            // Lock inventory rows in a consistent order.
+            if ($productIds->isNotEmpty()) {
+                DB::table('shop_products')
+                    ->whereIn('id', $productIds)
+                    ->orderBy('id')
+                    ->lockForUpdate()
+                    ->get();
+            }
+
+            // Rebuild groups using the locked cart and current inventory data.
             $prepared = $this->prepare($request);
 
             if (empty($prepared['groups'])) {
