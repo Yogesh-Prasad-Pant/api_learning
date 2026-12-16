@@ -22,6 +22,8 @@ class PaymentRefund extends Model
         'requested_at',
         'processed_at',
         'completed_at',
+        'reviewed_by_admin_id',
+        'admin_note',
     ];
 
     protected $casts = [
@@ -45,5 +47,9 @@ class PaymentRefund extends Model
     public function orderItem()
     {
         return $this->belongsTo(OrderItem::class);
+    }
+    public function reviewedByAdmin()
+    {
+        return $this->belongsTo(Admin::class, 'reviewed_by_admin_id');
     }
 }

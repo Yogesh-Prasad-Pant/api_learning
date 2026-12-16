@@ -11,6 +11,7 @@ use App\Http\Controllers\Admin\BrandController;
 use App\Http\Controllers\Admin\FulfillmentController;
 use App\Http\Controllers\Admin\DeliveryController;
 use App\Http\Controllers\Admin\ShopController;
+use App\Http\Controllers\Admin\PaymentRefundController;
 
 Route::middleware(['auth:admin', 'super_admin'])->group(function () {
     Route::get('/super/dashboard', [AdminDashboardController::class, 'superIndex']);
@@ -26,6 +27,11 @@ Route::middleware(['auth:admin', 'super_admin'])->group(function () {
 
     Route::patch('/payout-requests/{id}/status', [PayoutRequestController::class, 'updateStatus']);
     Route::get('/payouts', [PayoutRequestController::class, 'index']);
+    Route::prefix('refunds')->group(function () {
+        Route::get('/', [PaymentRefundController::class, 'index']);
+        Route::get('/{id}', [PaymentRefundController::class, 'show']);
+        Route::patch('/{id}/status', [PaymentRefundController::class, 'updateStatus']);
+    }); 
 
     Route::prefix('category-requests')->group(function () {
         Route::get('/', [CategoryRequestController::class, 'index'])->name('admin.category-requests.index');

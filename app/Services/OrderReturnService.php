@@ -288,19 +288,22 @@ class OrderReturnService
         }, 3);
     }
 
+    
     public function platformDecide(
         OrderReturn $return,
         bool $approve,
         Admin $actor,
         ?string $note,
-        ?string $responsibility
+        ?string $responsibility,
+        array $items = []
     ): OrderReturn {
         return DB::transaction(function () use (
             $return,
             $approve,
             $actor,
             $note,
-            $responsibility
+            $responsibility,
+            $items
         ) {
             $return = OrderReturn::with('items')
                 ->whereKey($return->id)
@@ -318,19 +321,81 @@ class OrderReturnService
                 ]);
             }
 
-            if ($approve && !$responsibility) {
-                throw ValidationException::withMessages([
-                    'responsibility' => [
-                        'Responsibility is required for an approved return.',
-                    ],
-                ]);
-            }
-
             if ($approve) {
-                foreach ($return->items as $item) {
+                if (!$responsibility) {
+                    throw ValidationException::withMessages([
+                        'responsibility' => [
+                            'Responsibility is required for an approved return.',
+                        ],
+                    ]);
+                }
+
+                $seen = [];
+
+                foreach ($items as $row) {
+                    $id = (int) $row['return_item_id'];
+
+                    if (isset($seen[$id])) {
+                        throw ValidationException::withMessages([
+                            'items' => [
+                                'A return item cannot appear more than once.',
+                            ],
+                        ]);
+                    }
+
+                    $seen[$id] = true;
+                }
+
+                if (count($seen) !== $return->items->count()) {
+                    throw ValidationException::withMessages([
+                        'items' => [
+                            'An approval quantity is required for every return item.',
+                        ],
+                    ]);
+                }
+
+                $totalApproved = 0;
+
+                foreach ($items as $row) {
+                    $item = $return->items->firstWhere(
+                        'id',
+                        (int) $row['return_item_id']
+                    );
+
+                    if (!$item) {
+                        throw ValidationException::withMessages([
+                            'items' => [
+                                'An item does not belong to this return.',
+                            ],
+                        ]);
+                    }
+
+                    $quantity = (int) $row['approved_quantity'];
+
+                    if (
+                        $quantity < 0 ||
+                        $quantity > (int) $item->requested_quantity
+                    ) {
+                        throw ValidationException::withMessages([
+                            'items' => [
+                                'An approved quantity cannot exceed its requested quantity.',
+                            ],
+                        ]);
+                    }
+
                     $item->update([
-                        'approved_quantity' => $item->requested_quantity,
+                        'approved_quantity' => $quantity,
                         'responsibility' => $responsibility,
+                    ]);
+
+                    $totalApproved += $quantity;
+                }
+
+                if ($totalApproved < 1) {
+                    throw ValidationException::withMessages([
+                        'items' => [
+                            'At least one item quantity must be approved.',
+                        ],
                     ]);
                 }
             }
@@ -340,7 +405,7 @@ class OrderReturnService
                 'platform_note' => $note,
                 'decided_by_admin_id' => $actor->id,
                 'decided_at' => now(),
-                'responsibility' => $responsibility,
+                'responsibility' => $approve ? $responsibility : null,
                 'status' => $approve
                     ? 'collection_pending'
                     : 'rejected',
@@ -349,6 +414,7 @@ class OrderReturnService
             return $return->fresh(['items.orderItem']);
         }, 3);
     }
+
 
     public function markCollected(OrderReturn $return): OrderReturn
     {
@@ -562,6 +628,7 @@ class OrderReturnService
                     ? $order->payment_status === 'paid'
                     : $payment !== null;
 
+                
                 if (
                     $refund > 0 &&
                     $canCreateRefund &&
@@ -582,29 +649,33 @@ class OrderReturnService
                             'amount' => $refund,
                             'reason' => 'Approved return after inspection',
                             'recipient' => 'customer',
-
-                            // Use the actual provider from the original payment.
                             'destination' => $order->payment_method === 'cod'
-                            ? 'manual_cod'
-                            : $payment->payment_method,
-
+                                ? 'manual_cod'
+                                : $payment->payment_method,
                             'status' => 'pending',
                             'requested_at' => now(),
                         ]);
-
-                        if ($responsibility === 'shop') {
-                            app(OrderSettlementService::class)
-                                ->reverseVendorEarningForReturn(
-                                    $order,
-                                    $item,
-                                    $received,
-                                    $reference
-                                );
-                        }
                     }
 
                     $refundTotal += $refund;
                 }
+
+                // Vendor settlement adjustment is independent of refund creation.
+                // This also handles shop-responsible COD delivery failures,
+                // where the undelivered amount was never collected.
+                if (
+                    $responsibility === 'shop' &&
+                    $received > 0
+                ) {
+                    app(OrderSettlementService::class)
+                        ->reverseVendorEarningForReturn(
+                            $order,
+                            $item,
+                            $received,
+                            $reference
+                        );
+                }
+
             }
 
             $return->update([

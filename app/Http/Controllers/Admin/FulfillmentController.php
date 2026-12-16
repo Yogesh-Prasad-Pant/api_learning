@@ -142,6 +142,7 @@ class FulfillmentController extends Controller
         ]);
     }
 
+    
     public function platformDecideReturn(
         Request $request,
         int $returnId,
@@ -155,6 +156,21 @@ class FulfillmentController extends Controller
                 'nullable',
                 'in:shop,customer,platform,delivery_provider',
             ],
+            'items' => [
+                'required_if:decision,approved',
+                'array',
+                'min:1',
+            ],
+            'items.*.return_item_id' => [
+                'required',
+                'integer',
+                'distinct',
+            ],
+            'items.*.approved_quantity' => [
+                'required',
+                'integer',
+                'min:0',
+            ],
         ]);
 
         $return = OrderReturn::findOrFail($returnId);
@@ -166,10 +182,12 @@ class FulfillmentController extends Controller
                 $data['decision'] === 'approved',
                 $request->user('admin'),
                 $data['note'] ?? null,
-                $data['responsibility'] ?? null
+                $data['responsibility'] ?? null,
+                $data['items'] ?? []
             ),
         ]);
     }
+
 
     public function markReturnCollected(
         int $returnId,
