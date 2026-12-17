@@ -75,12 +75,10 @@ class CheckoutGroupPaymentService
                     'orders' => ['No orders were found for this checkout group.'],
                 ]);
             }
-            $unsupportedShop = $orders->first(function ($order) use ($method) {
+            $unsupportedShop = $orders->first(function ($order) {
                 $shop = $order->shop;
 
-                return !$shop
-                    || !$shop->canAcceptOrders()
-                    || !$shop->acceptsPaymentMethod($method);
+                return !$shop || !$shop->canAcceptOrders();
             });
 
             if ($unsupportedShop) {
@@ -342,12 +340,10 @@ class CheckoutGroupPaymentService
                     ->lockForUpdate()
                     ->get();
 
-                $unsupportedShop = $orders->first(function ($order) use ($payment) {
+                $unsupportedShop = $orders->first(function ($order) {
                             $shop = $order->shop;
 
-                            return !$shop
-                                || !$shop->canAcceptOrders()
-                                || !$shop->acceptsPaymentMethod($payment->payment_method);
+                            return !$shop || !$shop->canAcceptOrders();
                         });
 
                         if ($unsupportedShop) {

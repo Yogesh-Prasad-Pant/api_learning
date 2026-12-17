@@ -80,9 +80,9 @@ Route::prefix('cart')->group(function () {
     Route::get('/', [CartController::class, 'index']);
     Route::post('/', [CartController::class, 'store']);
     Route::get('/count', [CartController::class, 'count']);
-    Route::put('/{id}', [CartController::class, 'update']);
-    Route::delete('/{id}', [CartController::class, 'destroy']);
     Route::delete('/clear', [CartController::class, 'clear']);
+    Route::put('/{id}', [CartController::class, 'update'])->whereNumber('id');
+    Route::delete('/{id}', [CartController::class, 'destroy'])->whereNumber('id');
 
     Route::middleware(['auth:sanctum', 'customer.only'])->group(function () {
         Route::post('/sync', [CartController::class, 'sync']);
