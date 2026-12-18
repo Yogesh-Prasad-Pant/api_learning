@@ -84,7 +84,7 @@ class CheckoutGroupPaymentService
             if ($unsupportedShop) {
                 throw ValidationException::withMessages([
                     'payment_method' => [
-                        'The selected payment provider is not accepted by every shop in this checkout group, or a shop can no longer accept orders.',
+                        'A shop in this checkout group can no longer accept orders.',
                     ],
                 ]);
             }
@@ -505,10 +505,12 @@ class CheckoutGroupPaymentService
                     );
 
                     // Payment confirmation does not start shop fulfilment.
+                    // The gateway transaction belongs to the checkout-group payment.
+                    // PaymentAllocation links that payment to each shop-wise order.
+                    // Do not copy the shared reference into the unique orders.transaction_id column.
                     $order->update([
                         'payment_status' => 'paid',
                         'status' => 'pending',
-                        'transaction_id' => $gatewayReference,
                     ]);
                 }
 
