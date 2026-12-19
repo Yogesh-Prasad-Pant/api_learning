@@ -113,14 +113,12 @@ class DeliveryService
             ];
         }, 3);
 
-        if ($result['otp']) {
-            $result['delivery']->order->user?->notify(
-                new DeliveryStatusNotification(
-                    $result['delivery'],
-                    $result['otp']
-                )
-            );
-        }
+       $result['delivery']->order->user?->notify(
+            new DeliveryStatusNotification(
+                $result['delivery'],
+                $result['otp']
+            )
+        );
 
         return $result['delivery'];
     }

@@ -12,6 +12,7 @@ use App\Http\Controllers\Admin\FulfillmentController;
 use App\Http\Controllers\Admin\DeliveryController;
 use App\Http\Controllers\Admin\ShopController;
 use App\Http\Controllers\Admin\PaymentRefundController;
+use App\Http\Controllers\NotificationController;
 
 Route::middleware(['auth:admin', 'super_admin'])->group(function () {
     Route::get('/super/dashboard', [AdminDashboardController::class, 'superIndex']);
@@ -74,5 +75,11 @@ Route::middleware(['auth:admin', 'super_admin'])->group(function () {
         Route::post('/{returnId}/decision', [FulfillmentController::class, 'platformDecideReturn']);
         Route::post('/{returnId}/collected', [FulfillmentController::class, 'markReturnCollected']);
         Route::post('/{returnId}/inspection', [FulfillmentController::class, 'inspectReturn']);
+    });
+    Route::prefix('notifications')->group(function () {
+        Route::get('/', [NotificationController::class, 'index']);
+        Route::patch('/{id}/read', [NotificationController::class, 'markAsRead']);
+        Route::patch('/read-all', [NotificationController::class, 'markAllAsRead']);
+        Route::delete('/{id}', [NotificationController::class, 'destroy']);
     });
 });

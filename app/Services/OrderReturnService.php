@@ -12,6 +12,7 @@ use App\Models\PaymentAllocation;
 use App\Models\PaymentRefund;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use App\Notifications\OrderReturnStatusNotification;
 
 class OrderReturnService
 {
@@ -283,7 +284,11 @@ class OrderReturnService
                     ? 'awaiting_platform_decision'
                     : 'disputed',
             ]);
+            $returnId = $return->id;
 
+            DB::afterCommit(function () use ($returnId) {
+                $this->notifyCustomerOfStatus($returnId);
+            });
             return $return->fresh(['items.orderItem']);
         }, 3);
     }
@@ -410,7 +415,11 @@ class OrderReturnService
                     ? 'collection_pending'
                     : 'rejected',
             ]);
+            $returnId = $return->id;
 
+            DB::afterCommit(function () use ($returnId) {
+                $this->notifyCustomerOfStatus($returnId);
+            });
             return $return->fresh(['items.orderItem']);
         }, 3);
     }
@@ -760,11 +769,23 @@ class OrderReturnService
                     );
                 }
             }
+            $returnId = $return->id;
 
+            DB::afterCommit(function () use ($returnId) {
+                $this->notifyCustomerOfStatus($returnId);
+            });
             return $return->fresh([
                 'items.orderItem',
                 'order',
             ]);
         }, 3);
+    }
+    private function notifyCustomerOfStatus(int $returnId): void
+    {
+        $return = OrderReturn::with('order.user')->find($returnId);
+
+        $return?->order?->user?->notify(
+            new OrderReturnStatusNotification($return)
+        );
     }
 }

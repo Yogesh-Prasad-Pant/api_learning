@@ -146,10 +146,12 @@ class OrderFulfillmentService
 
             $order->load('user');
 
-            if ($hasPending && $order->user) {
-                $order->user->notify(
-                    new CustomerQuantityApprovalNotification($order)
-                );
+           if ($hasPending && $order->user) {
+                DB::afterCommit(function () use ($order) {
+                    $order->user->notify(
+                        new CustomerQuantityApprovalNotification($order)
+                    );
+                });
             }
 
             return $order->fresh(['orderItems']);

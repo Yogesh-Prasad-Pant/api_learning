@@ -11,6 +11,7 @@ use App\Http\Controllers\Admin\CategoryRequestController;
 use App\Http\Controllers\Admin\OrderController as AdminOrderController;
 use App\Http\Controllers\Admin\PayoutRequestController;
 use App\Http\Controllers\Admin\FulfillmentController;
+use App\Http\Controllers\NotificationController;
 
 // Public Admin/Vendor Routes
 Route::middleware('throttle:5,1')->group(function () {
@@ -23,6 +24,15 @@ Route::middleware('throttle:3,1')->group(function () {
     Route::post('/reset-password', [PasswordResetController::class, 'resetPassword']);
 });
 
+// Authenticated vendor notifications (readable even when write access is suspended).
+Route::middleware('auth:admin')
+    ->prefix('notifications')
+    ->group(function () {
+        Route::get('/', [NotificationController::class, 'index']);
+        Route::patch('/{id}/read', [NotificationController::class, 'markAsRead']);
+        Route::patch('/read-all', [NotificationController::class, 'markAllAsRead']);
+        Route::delete('/{id}', [NotificationController::class, 'destroy']);
+    });
 // Protected Vendor Admin Routes
 Route::middleware(['auth:admin', 'vendor.active_for_writes'])->group(function () {
     Route::get('/me',[AdminAuthController::class, 'me']);

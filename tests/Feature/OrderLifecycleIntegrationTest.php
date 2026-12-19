@@ -215,11 +215,12 @@ class OrderLifecycleIntegrationTest extends TestCase
             'out_for_delivery',
             $actor
         );
-
         $notification = Notification::sent(
-            $data['user'],
+            $delivery->order->user,
             DeliveryStatusNotification::class
-        )->first();
+        )->first(function ($notification) {
+            return ! empty($notification->otp);
+        });
 
         $this->assertNotNull($notification);
         $this->assertNotNull($notification->otp);

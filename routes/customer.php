@@ -13,6 +13,7 @@ use App\Http\Controllers\Customer\BrandController;
 use App\Http\Controllers\Admin\CategoryController;
 use App\Http\Controllers\Customer\CheckoutController;
 use App\Http\Controllers\Customer\OrderReturnController;
+use App\Http\Controllers\NotificationController;
            
 // Public Customer Routes
 Route::get('/categories', [CategoryController::class, 'getCategories']);
@@ -71,6 +72,12 @@ Route::middleware(['auth:sanctum', 'customer.only'])->group(function () {
         Route::post('/{id}/quantity-decisions', [CustomerOrderController::class, 'resolveQuantityDecisions',]);
         Route::get('/{id}', [CustomerOrderController::class, 'show']);
         
+    });
+    Route::prefix('notifications')->group(function () {
+        Route::get('/', [NotificationController::class, 'index']);
+        Route::patch('/{id}/read', [NotificationController::class, 'markAsRead']);
+        Route::patch('/read-all', [NotificationController::class, 'markAllAsRead']);
+        Route::delete('/{id}', [NotificationController::class, 'destroy']);
     });
     
 });
