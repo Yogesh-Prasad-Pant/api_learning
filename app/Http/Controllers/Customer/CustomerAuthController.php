@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\ValidationException;
 use Illuminate\Support\Facades\RateLimiter;
+use App\Notifications\CustomerPasswordResetCodeNotification;
 
 
 class CustomerAuthController extends Controller
@@ -109,38 +110,55 @@ class CustomerAuthController extends Controller
             'message' => 'Logged out successfully.',
         ]);
     }
+    
     public function forgotPassword(Request $request): JsonResponse
     {
         $request->validate([
-            'email' => ['required', 'email', 'exists:users,email'],
+            'email' => ['required', 'email'],
         ]);
 
-        $resetToken = sprintf("%06d", random_int(1, 999999));
+        $email = strtolower(trim($request->email));
 
-        DB::table('password_reset_tokens')->updateOrInsert(
-            ['email' => $request->email],
-            [
-                'token'      => Hash::make($resetToken),
-                'created_at' => now(),
-            ]
-        );
-        RateLimiter::clear(
-            'password-reset:' . sha1(
-                strtolower(trim($request->email)) . '|' . $request->ip()
-            )
+        $key = 'customer-password-reset-request:' . sha1(
+            $email . '|' . $request->ip()
         );
 
+        // Limit reset-code requests to three per 15 minutes.
+        if (! RateLimiter::tooManyAttempts($key, 3)) {
+            RateLimiter::hit($key, 900);
+
+            $user = User::whereRaw('LOWER(email) = ?', [$email])->first();
+
+            if ($user) {
+                $resetToken = sprintf('%06d', random_int(1, 999999));
+
+                DB::table('password_reset_tokens')->updateOrInsert(
+                    ['email' => 'customer:' . $email],
+                    [
+                        'token' => Hash::make($resetToken),
+                        'created_at' => now(),
+                    ]
+                );
+
+                $user->notify(
+                    new CustomerPasswordResetCodeNotification($resetToken)
+                );
+            }
+        }
+
+        // Same response regardless of whether the email exists.
         return response()->json([
-            'success'  => true,
-            'message'  => 'Password reset code sent to your email.',
-            'dev_code' => config('app.debug') ? $resetToken : null,
+            'success' => true,
+            'message' => 'If an account exists with this email, a password reset code has been sent.',
         ]);
     }
+
+    
     public function resetPassword(Request $request): JsonResponse
-    {   
+    {
         $request->validate([
-            'email'    => ['required', 'email', 'exists:users,email'],
-            'token'    => ['required', 'string'],
+            'email' => ['required', 'email'],
+            'token' => ['required', 'string'],
             'password' => ['required', 'string', 'min:8', 'confirmed'],
         ]);
 
@@ -148,7 +166,6 @@ class CustomerAuthController extends Controller
 
         $key = 'password-reset:' . sha1($email . '|' . $request->ip());
 
-        // Stop attempts after five failures.
         if (RateLimiter::tooManyAttempts($key, 5)) {
             return response()->json([
                 'success' => false,
@@ -157,35 +174,65 @@ class CustomerAuthController extends Controller
             ], 429);
         }
 
+        $tokenKey = 'customer:' . $email;
+
         $record = DB::table('password_reset_tokens')
-            ->where('email', $request->email)
+            ->where('email', $tokenKey)
             ->first();
 
         if (! $record || ! Hash::check($request->token, $record->token)) {
             RateLimiter::hit($key, 900);
+
             return response()->json([
                 'success' => false,
                 'message' => 'Invalid or expired reset code.',
             ], 422);
         }
+
         if (now()->subMinutes(15)->greaterThan($record->created_at)) {
-            DB::table('password_reset_tokens')->where('email', $request->email)->delete();
+            DB::table('password_reset_tokens')
+                ->where('email', $tokenKey)
+                ->delete();
+
+            RateLimiter::hit($key, 900);
 
             return response()->json([
                 'success' => false,
-                'message' => 'Reset code has expired. Please request a new one.',
+                'message' => 'Invalid or expired reset code.',
             ], 422);
         }
-        $user = User::where('email', $request->email)->first();
-        $user->update(['password' => $request->password]);
-        DB::table('password_reset_tokens')->where('email', $request->email)->delete();
-        $user->tokens()->delete();
+
+        $user = User::whereRaw('LOWER(email) = ?', [$email])->first();
+
+        if (! $user) {
+            RateLimiter::hit($key, 900);
+
+            return response()->json([
+                'success' => false,
+                'message' => 'Invalid or expired reset code.',
+            ], 422);
+        }
+
+        DB::transaction(function () use ($user, $tokenKey) {
+            $user->update([
+                'password' => request()->password,
+            ]);
+
+            DB::table('password_reset_tokens')
+                ->where('email', $tokenKey)
+                ->delete();
+
+            $user->tokens()->delete();
+        });
+
         RateLimiter::clear($key);
+
         return response()->json([
             'success' => true,
             'message' => 'Password reset successfully! You can now log in.',
         ]);
     }
+
     public function changePassword(Request $request):JsonResponse
     {
         $validated = $request->validate([

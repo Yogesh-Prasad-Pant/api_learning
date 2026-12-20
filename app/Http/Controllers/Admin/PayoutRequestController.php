@@ -58,7 +58,11 @@ class PayoutRequestController extends Controller
      * shop balance immediately and remains reserved.
      */
     public function store(Request $request): JsonResponse
-    {
+    {   
+        $admin = $request->user('admin');
+        if (! $admin || ! $admin->canManageBusiness()) {
+            abort(403, 'Your business account is not authorized to request payouts.');
+        }
         $activeShop = $request->input('active_shop');
 
         if (! ($activeShop instanceof Shop)) {

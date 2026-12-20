@@ -21,9 +21,9 @@ use App\Http\Controllers\Customer\PublicReviewController;
 Route::get('/categories', [CategoryController::class, 'getCategories']);
 Route::get('/brands', [BrandController::class, 'index']);
 Route::get('/brands/{slug}', [BrandController::class, 'show']);
-Route::post('/register', [CustomerAuthController::class, 'register']);
 
 Route::middleware('throttle:5,1')->group(function () {
+    Route::post('/register', [CustomerAuthController::class, 'register']);
     Route::post('/login', [CustomerAuthController::class, 'login']);
     Route::post('/forgot-password', [CustomerAuthController::class, 'forgotPassword']);
     Route::post('/reset-password', [CustomerAuthController::class, 'resetPassword']);

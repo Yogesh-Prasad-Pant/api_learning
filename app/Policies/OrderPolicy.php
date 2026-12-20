@@ -42,7 +42,8 @@ class OrderPolicy
      */
     public function update(Admin $admin, Order $order): bool
     {
-        return $this->belongsToAdminShop($admin, $order);
+        return $admin->canManageBusiness()
+            && $this->belongsToAdminShop($admin, $order);
     }
 
     /**
