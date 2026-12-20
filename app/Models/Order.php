@@ -176,4 +176,8 @@ class Order extends Model
     {
         return $this->hasMany(OrderReturn::class);
     }
+    public function reviews()
+    {
+        return $this->hasMany(Review::class);
+    }
 }

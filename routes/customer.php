@@ -14,6 +14,8 @@ use App\Http\Controllers\Admin\CategoryController;
 use App\Http\Controllers\Customer\CheckoutController;
 use App\Http\Controllers\Customer\OrderReturnController;
 use App\Http\Controllers\NotificationController;
+use App\Http\Controllers\Customer\ReviewController;
+use App\Http\Controllers\Customer\PublicReviewController;
            
 // Public Customer Routes
 Route::get('/categories', [CategoryController::class, 'getCategories']);
@@ -29,6 +31,9 @@ Route::middleware('throttle:5,1')->group(function () {
 
 Route::get('/shops/{slug}', [StorefrontController::class, 'show']);
 Route::get('/marketplace/products', [MarketplaceController::class, 'index']);
+
+Route::get('/shops/{slug}/reviews', [PublicReviewController::class, 'shopReviews']);
+Route::get('/products/{slug}/reviews', [PublicReviewController::class, 'productReviews']);
 
 // Protected Customer Routes
 Route::middleware(['auth:sanctum', 'customer.only'])->group(function () {
@@ -79,6 +84,18 @@ Route::middleware(['auth:sanctum', 'customer.only'])->group(function () {
         Route::patch('/read-all', [NotificationController::class, 'markAllAsRead']);
         Route::delete('/{id}', [NotificationController::class, 'destroy']);
     });
+
+    // Review Routes
+    Route::prefix('reviews')->group(function () {
+        Route::get('/mine', [ReviewController::class, 'mine']);
+        Route::post('/{reviewId}/like', [ReviewController::class, 'like'])->whereNumber('reviewId');
+        Route::delete('/{reviewId}/like', [ReviewController::class, 'unlike'])->whereNumber('reviewId');
+        Route::post('/{reviewId}/reports', [ReviewController::class, 'report'])->whereNumber('reviewId');
+    });
+
+    // Order Review Routes
+    Route::post('/orders/{orderId}/reviews/shop',[ReviewController::class, 'storeShopReview'])->whereNumber('orderId');
+    Route::post('/orders/{orderId}/items/{orderItemId}/reviews',[ReviewController::class, 'storeProductReview'])->whereNumber('orderId')->whereNumber('orderItemId');
     
 });
 

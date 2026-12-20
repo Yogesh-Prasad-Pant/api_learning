@@ -58,7 +58,10 @@ class Product extends Model
     public function originShop(){
         return $this->belongsTo(Shop::class, 'shop_id');
     }
-    
+    public function reviews()
+    {
+        return $this->hasMany(Review::class);
+    }
 
     //
 }

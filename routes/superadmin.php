@@ -13,6 +13,7 @@ use App\Http\Controllers\Admin\DeliveryController;
 use App\Http\Controllers\Admin\ShopController;
 use App\Http\Controllers\Admin\PaymentRefundController;
 use App\Http\Controllers\NotificationController;
+use App\Http\Controllers\Admin\ReviewModerationController;
 
 Route::middleware(['auth:admin', 'super_admin'])->group(function () {
     Route::get('/super/dashboard', [AdminDashboardController::class, 'superIndex']);
@@ -81,5 +82,13 @@ Route::middleware(['auth:admin', 'super_admin'])->group(function () {
         Route::patch('/{id}/read', [NotificationController::class, 'markAsRead']);
         Route::patch('/read-all', [NotificationController::class, 'markAllAsRead']);
         Route::delete('/{id}', [NotificationController::class, 'destroy']);
+    });
+    // Review Moderation
+    Route::prefix('reviews')->group(function () {
+        Route::get('/', [ReviewModerationController::class, 'index']);
+        Route::get('/reports', [ReviewModerationController::class, 'reports']);
+        Route::patch('/reports/{reportId}',[ReviewModerationController::class, 'updateReport'])->whereNumber('reportId');
+        Route::get('/{reviewId}',[ReviewModerationController::class, 'show'])->whereNumber('reviewId');
+        Route::patch('/{reviewId}/status',[ReviewModerationController::class, 'updateStatus'])->whereNumber('reviewId');
     });
 });

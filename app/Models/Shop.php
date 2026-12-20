@@ -137,5 +137,9 @@ class Shop extends Model
             default => false,
         };
     }
+    public function reviews()
+    {
+        return $this->hasMany(Review::class);
+    }
     //
 }
