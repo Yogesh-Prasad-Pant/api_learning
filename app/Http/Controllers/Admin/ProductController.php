@@ -578,7 +578,7 @@ class ProductController extends Controller
             ]);
 
         } catch (ValidationException $e) {
-        return response()->json([
+            return response()->json([
                 'status' => 'error',
                 'message' => 'Validation failed.',
                 'errors' => $e->errors(),
@@ -722,7 +722,11 @@ class ProductController extends Controller
             return response()->json(['status' => 'error', 'message' => 'No image file was uploaded.'], 400);
 
         } catch (ValidationException $e) {
-            return response()->json(['status' => 'error', 'errors' => $e->errors()], 422);
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Validation failed.',
+                'errors' => $e->errors(),
+            ], 422);
         }  catch (Exception $e) {
             $this->purgeFiles($uploadedPath);
 
@@ -791,7 +795,12 @@ class ProductController extends Controller
             return response()->json(['status' => 'error', 'message' => 'No image file was uploaded.'], 400);
 
         } catch (ValidationException $e) {
-            return response()->json(['status' => 'error', 'errors' => $e->errors()], 422);
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Validation failed.',
+                'errors' => $e->errors(),
+            ], 422);
+
         } catch (Exception $e) {
             $this->purgeFiles($uploadedPath);
             return response()->json([
