@@ -43,7 +43,7 @@ class OrderController extends Controller
     public function resolveQuantityDecisions(Request $request, int $id, \App\Services\OrderFulfillmentService $service): JsonResponse {
         $data = $request->validate([
             'items' => ['required', 'array', 'min:1'],
-            'items.*.order_item_id' => ['required', 'integer'],
+            'items.*.order_item_id' => ['required', 'integer', 'distinct'],
             'items.*.decision' => ['required', 'in:approved,rejected'],
         ]);
 

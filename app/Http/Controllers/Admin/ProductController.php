@@ -269,9 +269,9 @@ class ProductController extends Controller
         } catch (ValidationException $e) {
             $this->purgeFiles($uploadedCatalogImage, $uploadedLocalImage);
             return response()->json([
-                'status'  => 'error',
+                'status' => 'error',
                 'message' => 'Validation failed.',
-                'errors'  => $e->errors()
+                'errors' => $e->errors(),
             ], 422);
         } catch (Exception $e) {
             $this->purgeFiles($uploadedCatalogImage, $uploadedLocalImage);
@@ -578,7 +578,11 @@ class ProductController extends Controller
             ]);
 
         } catch (ValidationException $e) {
-            return response()->json(['status' => 'error', 'errors' => $e->errors()], 422);
+        return response()->json([
+                'status' => 'error',
+                'message' => 'Validation failed.',
+                'errors' => $e->errors(),
+            ], 422);
         } catch (Exception $e) {
             return response()->json(['status' => 'error', 'message' => 'An unexpected server error occurred.'], 500);
         }
@@ -663,7 +667,11 @@ class ProductController extends Controller
             ]);
 
         } catch (ValidationException $e) {
-            return response()->json(['status' => 'error', 'errors' => $e->errors()], 422);
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Validation failed.',
+                'errors' => $e->errors(),
+            ], 422);
         } catch (Exception $e) {
             return response()->json(['status' => 'error', 'message' => 'An unexpected server error occurred.'], 500);
         }
@@ -792,7 +800,6 @@ class ProductController extends Controller
             ], 500);
         }
     }
-    
     public function deleteShopProduct(Request $request, $id)
     {
         $shopId = $request->active_shop?->id;
@@ -858,9 +865,9 @@ class ProductController extends Controller
 
         } catch (ValidationException $e) {
             return response()->json([
-                    'status' => 'error',
-                    'message' => 'Product deletion blocked.',
-                    'errors' => $e->errors(),
+                'status' => 'error',
+                'message' => 'Validation failed.',
+                'errors' => $e->errors(),
             ], 422);
         }catch (Exception $e) {
             return response()->json([
@@ -977,7 +984,7 @@ class ProductController extends Controller
         } catch (ValidationException $e) {
             return response()->json([
                 'status' => 'error',
-                'message' => 'Product deletion blocked.',
+                'message' => 'Validation failed.',
                 'errors' => $e->errors(),
             ], 422);
         }catch (Exception $e) {

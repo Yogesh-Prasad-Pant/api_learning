@@ -156,33 +156,37 @@ class AdminAuthController extends Controller
 // function for changing password using old password
     public function changePassword(Request $request)
     {
-        $request->validate(['old_password' => 'required',
-                            'new_password' => 'required|min:8|confirmed',
+        $validated = $request->validate([
+            'old_password' => ['required', 'string'],
+            'new_password' => [
+                'required',
+                'string',
+                'min:8',
+                'confirmed',
+                'different:old_password',
+            ],
         ]);
+
         $admin = auth('admin')->user();
-        if(!Hash::check($request->old_password, $admin->password)){
+
+        if (! Hash::check($validated['old_password'], $admin->password)) {
             return response()->json([
                 'status' => 'error',
-                'message' => 'OLD password does not match'
-            ],400);
-        }
-        if (Hash::check($request->new_password, $admin->password)) {
-            return response()->json([
-                'status' => 'error',
-                'message' => 'New password must be different from the old password.',
+                'message' => 'The current password is incorrect.',
             ], 422);
         }
-        $admin->password = $request->new_password;
+
+        $admin->password = $validated['new_password'];
         $admin->save();
+
         $admin->tokens()->delete();
 
         return response()->json([
             'status' => 'success',
-            'message' => 'Password changed successfully',
+            'message' => 'Password changed successfully.',
             'logged_in_as_id' => $admin->id,
-            'logged_in_as_role' => $admin->role
+            'logged_in_as_role' => $admin->role,
         ]);
-
     }
 
 // function for updating the admins detail

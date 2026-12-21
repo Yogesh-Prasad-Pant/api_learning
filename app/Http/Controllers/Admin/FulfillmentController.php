@@ -20,7 +20,7 @@ class FulfillmentController extends Controller
     ): JsonResponse {
         $data = $request->validate([
             'items' => ['required', 'array', 'min:1'],
-            'items.*.order_item_id' => ['required', 'integer'],
+            'items.*.order_item_id' => ['required', 'integer', 'distinct'],
             'items.*.accepted_quantity' => ['required', 'integer', 'min:0'],
             'items.*.rejection_reason' => ['nullable', 'string', 'max:1000'],
         ]);
