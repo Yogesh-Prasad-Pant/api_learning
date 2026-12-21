@@ -12,6 +12,7 @@ use App\Notifications\OrderStatusUpdatedNotification;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use App\Models\Checkout;
+use App\Models\Payment;
 use App\Models\CheckoutGroup;
 use App\Models\StockReservation;
 
@@ -212,6 +213,19 @@ class OrderService
                 ->where('checkout_id', $checkout->id)
                 ->lockForUpdate()
                 ->findOrFail($groupId);
+                
+            $latestPayment = Payment::query()
+                ->where('checkout_group_id', $group->id)
+                ->orderByDesc('id')
+                ->first();
+
+            if ($latestPayment?->status === 'reconciliation_required') {
+                throw ValidationException::withMessages([
+                    'payment' => [
+                        'The previous payment attempt requires reconciliation before order placement can continue.',
+                    ],
+                ]);
+            }
 
             // Idempotency: do not create duplicate orders.
             if (in_array($group->status, ['completed', 'pending_payment'], true)) {

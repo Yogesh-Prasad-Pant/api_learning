@@ -449,6 +449,7 @@ class OrderReturnService
         }, 3);
     }
 
+    
     public function inspect(
         OrderReturn $return,
         array $inspectionItems,
@@ -459,11 +460,13 @@ class OrderReturnService
             $inspectionItems,
             $actor
         ) {
-            $return = OrderReturn::with([
-                'items.orderItem',
-                'order',
-            ])
-                ->whereKey($return->id)
+            // Consistent lock order: Order -> Return -> Return Items -> Order Items.
+            $order = Order::whereKey($return->order_id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $return = OrderReturn::whereKey($return->id)
+                ->where('order_id', $order->id)
                 ->lockForUpdate()
                 ->firstOrFail();
 
@@ -475,12 +478,24 @@ class OrderReturnService
                 ]);
             }
 
-            $seen = [];
+            // Lock and reload return items before validating or processing them.
+            $returnItems = OrderReturnItem::where('order_return_id', $return->id)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            if ($returnItems->isEmpty()) {
+                throw ValidationException::withMessages([
+                    'items' => ['This return has no items to inspect.'],
+                ]);
+            }
+
+            $inspectionById = [];
 
             foreach ($inspectionItems as $row) {
                 $id = (int) $row['return_item_id'];
 
-                if (isset($seen[$id])) {
+                if (isset($inspectionById[$id])) {
                     throw ValidationException::withMessages([
                         'items' => [
                             'A return item cannot be inspected twice.',
@@ -488,10 +503,10 @@ class OrderReturnService
                     ]);
                 }
 
-                $seen[$id] = true;
+                $inspectionById[$id] = $row;
             }
 
-            if (count($seen) !== $return->items->count()) {
+            if (count($inspectionById) !== $returnItems->count()) {
                 throw ValidationException::withMessages([
                     'items' => [
                         'Every return item must be inspected.',
@@ -499,14 +514,25 @@ class OrderReturnService
                 ]);
             }
 
-            $order = Order::whereKey($return->order_id)
+            // Lock all associated order items in a consistent ID order.
+            $orderItems = OrderItem::where('order_id', $order->id)
+                ->whereIn('id', $returnItems->pluck('order_item_id'))
+                ->orderBy('id')
                 ->lockForUpdate()
-                ->firstOrFail();
+                ->get()
+                ->keyBy('id');
+
+            if ($orderItems->count() !== $returnItems->count()) {
+                throw ValidationException::withMessages([
+                    'items' => [
+                        'One or more return items are no longer valid.',
+                    ],
+                ]);
+            }
 
             $payment = null;
 
-            // Online orders must have successful payment before
-            // their return inspection can be completed.
+            // Online orders must have successful payment before inspection.
             if (
                 $order->payment_method === 'online' &&
                 $order->payment_status !== 'paid'
@@ -518,7 +544,7 @@ class OrderReturnService
                 ]);
             }
 
-            // A normal COD return is possible only after COD collection.
+            // Normal COD returns are possible only after COD collection.
             // Delivery-failure COD returns are different because the
             // undelivered amount was never collected.
             if (
@@ -557,16 +583,12 @@ class OrderReturnService
                 }
             }
 
-
             $refundTotal = 0;
 
-            foreach ($inspectionItems as $row) {
-                $returnItem = $return->items->firstWhere(
-                    'id',
-                    (int) $row['return_item_id']
-                );
+            foreach ($returnItems as $returnItem) {
+                $row = $inspectionById[$returnItem->id] ?? null;
 
-                if (!$returnItem) {
+                if (!$row) {
                     throw ValidationException::withMessages([
                         'items' => [
                             'An item does not belong to this return.',
@@ -593,10 +615,15 @@ class OrderReturnService
                     ]);
                 }
 
-                $item = OrderItem::whereKey($returnItem->order_item_id)
-                    ->where('order_id', $order->id)
-                    ->lockForUpdate()
-                    ->firstOrFail();
+                $item = $orderItems->get($returnItem->order_item_id);
+
+                if (!$item) {
+                    throw ValidationException::withMessages([
+                        'items' => [
+                            'The associated order item could not be found.',
+                        ],
+                    ]);
+                }
 
                 $reference = "return-{$return->id}-item-{$returnItem->id}";
 
@@ -663,7 +690,6 @@ class OrderReturnService
                     ? $order->payment_status === 'paid'
                     : $payment !== null;
 
-                
                 if (
                     $refund > 0 &&
                     $canCreateRefund &&
@@ -695,22 +721,19 @@ class OrderReturnService
                     $refundTotal += $refund;
                 }
 
-                
                 /*
-                 * Vendor earnings must exclude undelivered quantities,
-                 * regardless of who was responsible for delivery failure.
-                 *
-                 * For normal customer returns, vendor earnings are reversed
-                 * only when the shop is responsible.
-                 */
+                * Vendor earnings must exclude undelivered quantities,
+                * regardless of who was responsible for delivery failure.
+                *
+                * For normal customer returns, vendor earnings are reversed
+                * only when the shop is responsible.
+                */
                 $vendorAdjustmentQuantity = 0;
 
                 if ($return->reason === 'delivery_failed') {
-                    // These quantities were never delivered to the customer.
-                    // Use approved quantity, not received quantity.
-                    $vendorAdjustmentQuantity = (int) $returnItem->approved_quantity;
+                    $vendorAdjustmentQuantity =
+                        (int) $returnItem->approved_quantity;
                 } elseif ($responsibility === 'shop') {
-                    // Normal approved return: reverse the received quantity.
                     $vendorAdjustmentQuantity = $received;
                 }
 
@@ -727,8 +750,6 @@ class OrderReturnService
                                 : 'Approved shop-responsible return'
                         );
                 }
-
-
             }
 
             $return->update([
@@ -769,17 +790,20 @@ class OrderReturnService
                     );
                 }
             }
+
             $returnId = $return->id;
 
             DB::afterCommit(function () use ($returnId) {
                 $this->notifyCustomerOfStatus($returnId);
             });
+
             return $return->fresh([
                 'items.orderItem',
                 'order',
             ]);
         }, 3);
     }
+
     private function notifyCustomerOfStatus(int $returnId): void
     {
         $return = OrderReturn::with('order.user')->find($returnId);

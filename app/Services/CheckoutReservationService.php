@@ -7,8 +7,10 @@ use App\Models\CheckoutGroup;
 use App\Models\ShopProduct;
 use App\Models\StockReservation;
 use App\Models\User;
+use App\Models\Payment;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+
 
 class CheckoutReservationService
 {
@@ -47,7 +49,26 @@ class CheckoutReservationService
                 ->orderBy('id')
                 ->lockForUpdate()
                 ->get();
+            // Do not reserve stock again while a previous payment
+            // attempt still requires gateway reconciliation.
+            foreach ($groups as $group) {
+                if (!in_array($group->status, ['pending', 'expired'], true)) {
+                    continue;
+                }
 
+                $latestPayment = Payment::query()
+                    ->where('checkout_group_id', $group->id)
+                    ->orderByDesc('id')
+                    ->first();
+
+                if ($latestPayment?->status === 'reconciliation_required') {
+                    throw ValidationException::withMessages([
+                        'payment' => [
+                            'The previous payment attempt requires reconciliation before this checkout can be reserved again.',
+                        ],
+                    ]);
+                }
+            }
             if ($groups->isEmpty()) {
                 throw ValidationException::withMessages([
                     'checkout' => ['This checkout has no payment groups.'],

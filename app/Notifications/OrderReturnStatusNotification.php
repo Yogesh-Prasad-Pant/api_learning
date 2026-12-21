@@ -4,14 +4,18 @@ namespace App\Notifications;
 
 use App\Models\OrderReturn;
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
 
-class OrderReturnStatusNotification extends Notification
+class OrderReturnStatusNotification extends Notification implements ShouldQueue
 {
     use Queueable;
 
-    public function __construct(public OrderReturn $orderReturn) {}
+    public function __construct(public OrderReturn $orderReturn)
+    {
+        $this->afterCommit();
+    }
 
     public function via(object $notifiable): array
     {

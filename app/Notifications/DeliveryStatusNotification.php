@@ -4,17 +4,20 @@ namespace App\Notifications;
 
 use App\Models\Delivery;
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
 
-class DeliveryStatusNotification extends Notification
+class DeliveryStatusNotification extends Notification implements ShouldQueue
 {
     use Queueable;
 
     public function __construct(
         public Delivery $delivery,
         public ?string $otp = null
-    ) {}
+    ) {
+        $this->afterCommit();
+    }
 
     public function via(object $notifiable): array
     {

@@ -379,18 +379,13 @@ class CheckoutGroupPaymentService
 
                 $reservations = StockReservation::query()
                     ->where('checkout_group_id', $group->id)
+                    ->where('status', 'active')
+                    ->where('expires_at', '>', now())
                     ->orderBy('shop_product_id')
                     ->lockForUpdate()
                     ->get();
 
-                if (
-                    $reservations->isEmpty() ||
-                    $reservations->contains(fn ($reservation) =>
-                        $reservation->status !== 'active' ||
-                        !$reservation->expires_at ||
-                        $reservation->expires_at->lte(now())
-                    )
-                ) {
+                if ($reservations->isEmpty()) {
                     $payment->update([
                         'status' => 'reconciliation_required',
                         'gateway_reference' => $gatewayReference,

@@ -105,16 +105,25 @@ class DeliveryController extends Controller
         $path = $request->file('evidence')
             ?->store('delivery-evidence', 'public');
 
-        return response()->json([
-            'message' => 'Delivery attempt recorded.',
-            'data' => $service->recordFailedAttempt(
-                Delivery::findOrFail($id),
-                $data['reason'],
-                $data['responsibility'],
-                $request->user('admin'),
-                $path
-            ),
-        ]);
+        try {
+            return response()->json([
+                'message' => 'Delivery attempt recorded.',
+                'data' => $service->recordFailedAttempt(
+                    Delivery::findOrFail($id),
+                    $data['reason'],
+                    $data['responsibility'],
+                    $request->user('admin'),
+                    $path
+                ),
+            ]);
+        } catch (\Throwable $exception) {
+            if ($path) {
+                \Illuminate\Support\Facades\Storage::disk('public')
+                    ->delete($path);
+            }
+
+            throw $exception;
+        }
     }
 
     public function regenerateOtp(
@@ -130,6 +139,7 @@ class DeliveryController extends Controller
             ),
         ]);
     }
+
     public function confirmReturnedToShop(
         Request $request,
         int $id,

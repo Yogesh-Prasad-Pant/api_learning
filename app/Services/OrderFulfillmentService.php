@@ -241,6 +241,7 @@ class OrderFulfillmentService
         }, 3);
     }
 
+    
     public function updateShopStage(
         Order $order,
         string $stage,
@@ -264,10 +265,14 @@ class OrderFulfillmentService
                 ->findOrFail($order->id);
 
             if ($order->orderItems->contains(
-                fn ($item) => $item->customer_decision === 'pending'
+                fn ($item) =>
+                    $item->customer_decision === 'pending' ||
+                    $item->shop_cancellation_status === 'pending'
             )) {
                 throw ValidationException::withMessages([
-                    'order' => ['Customer quantity approvals must finish first.'],
+                    'order' => [
+                        'Pending customer approvals or shop cancellation requests must be resolved first.',
+                    ],
                 ]);
             }
 
@@ -295,6 +300,8 @@ class OrderFulfillmentService
         }, 3);
     }
 
+
+    
     public function requestShopCancellation(
         Order $order,
         OrderItem $item,
@@ -319,16 +326,27 @@ class OrderFulfillmentService
                 abort(404);
             }
 
+            // Shop cancellation is allowed only before pickup.
+            if (!in_array($lockedOrder->fulfillment_status, [
+                'accepted',
+                'processing',
+                'packed',
+            ], true)) {
+                throw ValidationException::withMessages([
+                    'cancellation' => [
+                        'Shop cancellation is only allowed before the order is ready for pickup.',
+                    ],
+                ]);
+            }
+
             if (
-                in_array($lockedOrder->fulfillment_status, [
-                    'delivered',
-                    'cancelled',
-                    'return_pending',
-                ], true) ||
-                $lockedItem->shop_cancellation_status === 'pending'
+                $lockedItem->shop_cancellation_status === 'pending' ||
+                $lockedItem->accepted_quantity <= 0
             ) {
                 throw ValidationException::withMessages([
-                    'cancellation' => ['This item cannot accept another cancellation request.'],
+                    'cancellation' => [
+                        'This item cannot accept another cancellation request.',
+                    ],
                 ]);
             }
 
@@ -352,6 +370,8 @@ class OrderFulfillmentService
         }, 3);
     }
 
+
+    
     public function decideShopCancellation(
         Order $order,
         OrderItem $item,
@@ -370,37 +390,54 @@ class OrderFulfillmentService
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            $item = OrderItem::whereKey($item->id)
+            $lockedItem = OrderItem::whereKey($item->id)
                 ->lockForUpdate()
                 ->firstOrFail();
 
             if (
-                $item->order_id !== $lockedOrder->id ||
-                $item->shop_cancellation_status !== 'pending'
+                $lockedItem->order_id !== $lockedOrder->id ||
+                $lockedItem->shop_cancellation_status !== 'pending'
             ) {
                 throw ValidationException::withMessages([
-                    'cancellation' => ['No pending cancellation request was found.'],
+                    'cancellation' => [
+                        'No pending cancellation request was found.',
+                    ],
                 ]);
             }
 
-            $quantity = (int) $item->shop_cancellation_quantity;
+            // Recheck the order stage at approval time.
+            if (!in_array($lockedOrder->fulfillment_status, [
+                'accepted',
+                'processing',
+                'packed',
+            ], true)) {
+                throw ValidationException::withMessages([
+                    'cancellation' => [
+                        'This cancellation request cannot be approved after the order reaches pickup.',
+                    ],
+                ]);
+            }
+
+            $quantity = (int) $lockedItem->shop_cancellation_quantity;
 
             if ($approve) {
-                $available = (int) $item->accepted_quantity
-                    - (int) $item->delivered_quantity;
+                $available = (int) $lockedItem->accepted_quantity
+                    - (int) $lockedItem->delivered_quantity;
 
                 if ($quantity < 1 || $quantity > $available) {
                     throw ValidationException::withMessages([
-                        'cancellation' => ['The requested quantity is no longer available for cancellation.'],
+                        'cancellation' => [
+                            'The requested quantity is no longer available for cancellation.',
+                        ],
                     ]);
                 }
 
-                $reference = 'order-item-' . $item->id
+                $reference = 'order-item-' . $lockedItem->id
                     . '-shop-cancel-'
-                    . $item->shop_cancellation_requested_at->timestamp;
+                    . $lockedItem->shop_cancellation_requested_at->timestamp;
 
                 $this->stockAdjustments->increase(
-                    $item,
+                    $lockedItem,
                     $quantity,
                     'platform_approved_shop_cancellation',
                     $reference,
@@ -409,33 +446,34 @@ class OrderFulfillmentService
 
                 $this->recordReduction(
                     $lockedOrder,
-                    $item,
+                    $lockedItem,
                     $quantity,
                     $note ?? 'Shop cancellation approved',
                     'shop',
                     $reference
                 );
 
-                $item->update([
-                    'accepted_quantity' => $item->accepted_quantity - $quantity,
-                    'rejected_quantity' => $item->rejected_quantity + $quantity,
+                $lockedItem->update([
+                    'accepted_quantity' => $lockedItem->accepted_quantity - $quantity,
+                    'rejected_quantity' => $lockedItem->rejected_quantity + $quantity,
                     'fulfillment_status' =>
-                        ($item->accepted_quantity - $quantity) > 0
-                            ? $item->fulfillment_status
+                        ($lockedItem->accepted_quantity - $quantity) > 0
+                            ? $lockedItem->fulfillment_status
                             : 'cancelled',
                 ]);
             }
 
-            $item->update([
+            $lockedItem->update([
                 'shop_cancellation_status' => $approve ? 'approved' : 'rejected',
                 'shop_cancellation_reviewed_at' => now(),
             ]);
 
             $this->refreshOrderState($lockedOrder);
 
-            return $item->fresh();
+            return $lockedItem->fresh();
         }, 3);
     }
+
 
     public function sendApprovalReminders(): void
     {
@@ -462,14 +500,16 @@ class OrderFulfillmentService
             });
     }
 
+    
     public function expireCustomerApprovals(): void
     {
-        OrderItem::where('customer_decision', 'pending')
+        OrderItem::query()
+            ->where('customer_decision', 'pending')
             ->where('customer_approval_expires_at', '<=', now())
             ->chunkById(100, function ($items) {
                 foreach ($items as $row) {
                     DB::transaction(function () use ($row) {
-                        // Always lock the order before its items.
+                        // Consistent lock order: order first, then item.
                         $order = Order::whereKey($row->order_id)
                             ->lockForUpdate()
                             ->first();
@@ -483,20 +523,14 @@ class OrderFulfillmentService
                             ->lockForUpdate()
                             ->first();
 
-                        if (!$item || $item->customer_decision !== 'pending') {
+                        if (
+                            !$item ||
+                            $item->customer_decision !== 'pending' ||
+                            !$item->customer_approval_expires_at ||
+                            $item->customer_approval_expires_at->isFuture()
+                        ) {
                             return;
                         }
-                        $item = OrderItem::whereKey($row->id)
-                            ->lockForUpdate()
-                            ->first();
-
-                        if (!$item || $item->customer_decision !== 'pending') {
-                            return;
-                        }
-
-                        $order = Order::whereKey($item->order_id)
-                            ->lockForUpdate()
-                            ->firstOrFail();
 
                         $quantity = (int) $item->accepted_quantity;
 
@@ -533,6 +567,7 @@ class OrderFulfillmentService
                 }
             });
     }
+
 
    
     private function recordReduction(
