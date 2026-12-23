@@ -50,6 +50,7 @@ class Product extends Model
         return $this->belongsToMany(Shop::class, 'shop_products')
         ->using(ShopProduct::class)
         ->withPivot(['shop_sku', 'price', 'sale_price', 'stock', 'local_image', 'last_stock_update', 'is_available','sale_start','sale_end'])
+        ->wherePivotNull('deleted_at')
         ->withTimestamps();
     }
     public function creator(){

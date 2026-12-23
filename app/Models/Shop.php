@@ -85,6 +85,7 @@ class Shop extends Model
                         'sale_start',
                         'sale_end'
                     ])
+                    ->wherePivotNull('deleted_at') // Exclude soft-deleted pivot records
                     ->withTimestamps();
     }
     public function cartItems()

@@ -24,8 +24,13 @@ class Cart extends Model
     public function getTotalPriceAttribute(): float
     {
         return (float) $this->items->sum(function ($item) {
+            if (!$item->shopProduct) {
+                return 0;
+            }
+
             return $item->quantity * $item->shopProduct->effective_price;
         });
     }
+
     //
 }
