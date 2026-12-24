@@ -143,7 +143,7 @@ Required: `full_name`, `phone`, `address_line_1`, `city`. Other fields are optio
 
 ### 2.4 Cart
 
-Cart routes are intentionally outside the customer-authenticated route group. They support guest cart use; guest identity is supplied through the session/guest token headers used by the cart controller. The `sync` endpoint is authenticated.
+Cart routes are outside the customer-authenticated route group. A guest must send `X-Session-ID` or `X-Guest-Token`; if the request has a Laravel session, its session ID is used as a fallback. An authenticated customer uses their account cart. An authenticated non-customer account is rejected. The `sync` endpoint requires customer authentication.
 
 | Method | Endpoint | Purpose |
 |---|---|---|
@@ -155,7 +155,7 @@ Cart routes are intentionally outside the customer-authenticated route group. Th
 | DELETE | `/customer/cart/clear` | Clear cart |
 | POST | `/customer/cart/sync` | Synchronize/merge guest cart for signed-in customer |
 
-The add/update cart request contracts are validated by `CartController` and `CartService`; use the current controller contract when building a client rather than assuming product IDs alone identify a line. Cart lines may represent different attribute selections for the same shop listing. Cart availability is revalidated during checkout; a cart entry is not a stock reservation.
+Add-item body: `{"shop_product_id":123,"quantity":2,"attributes":{"size":"M"}}`. `shop_product_id` and positive integer `quantity` are required; `attributes` is an optional array. Update body: `{"quantity":3,"attributes":{"size":"M"}}`; quantity is required and attributes optional. Sync body: `{"items":[{"shop_product_id":123,"quantity":2,"attributes":{"size":"M"}}]}`; items is a required non-empty array with the same required item fields. Cart lines may represent different attribute selections for the same shop listing. Cart availability is revalidated during checkout; a cart entry is not a stock reservation.
 
 ### 2.5 Checkout and reservations
 
@@ -171,7 +171,7 @@ All checkout routes require customer authentication.
 | POST | `/customer/checkout/{checkoutId}/groups/{groupId}/place` | Place one checkout group |
 | GET | `/customer/checkout/{checkoutId}` | Read checkout and groups |
 
-Prepare body (the selection is optional where the cart/checkout rules can determine it):
+Prepare body (and optional `payment_methods` on checkout draft creation):
 
 ```json
 {
@@ -205,7 +205,7 @@ Create-checkout body:
 }
 ```
 
-The checkout controller requires `customer_name`, `customer_phone`, and `shipping_address`; `billing_address` and `customer_note` are optional. The address values are stored as checkout snapshots; they are not a customer-address ID.
+The checkout controller requires `customer_name`, `customer_phone`, and `shipping_address`; `billing_address` and `customer_note` are optional. The create-draft request also accepts optional `payment_methods` using the same shop-ID-to-`online`/`cod` mapping shown above. `customer_note` is limited to 1000 characters. The address values are stored as checkout snapshots; they are not a customer-address ID.
 
 Reservation and release routes identify the checkout in the URL and do not require an additional body in the controller action. The place-group route identifies both checkout and group in the URL. The checkout service rechecks ownership, expiry, group state, reservation quantities, stock and payment state. Do not assume a successful preview guarantees a later reservation or placement.
 
@@ -222,7 +222,7 @@ All routes require customer authentication.
 | GET | `/customer/orders/returns/{id}` | View own return request |
 | POST | `/customer/orders/{orderId}/returns` | Request return for an order |
 
-Quantity-decision requests contain the decision data for the pending order-item approval records. The controller validates the submitted item identifiers and decisions; use the exact current `CustomerOrderController::resolveQuantityDecisions` validation contract.
+Quantity-decision body: `{"items":[{"order_item_id":456,"decision":"approved"}]}`. `items` must be a non-empty array; each item requires a distinct `order_item_id` and `decision` of `approved` or `rejected`.
 
 Return request body (send multipart form data when uploading photos):
 
@@ -373,7 +373,7 @@ Product deletion is guarded to preserve historical order, inventory, checkout an
 | POST | `/admin/shop/orders/{id}/items/{itemId}/cancellation-request` | Request cancellation of an order item |
 | POST | `/admin/shop/orders/{id}/returns/{returnId}/shop-response` | Submit shop response to return |
 
-Fulfillment decision and cancellation payloads are item-level and validated by `FulfillmentController`; use the current controller validation fields for the exact decision enum and quantity limits. A shop cannot bypass customer approval where a quantity change requires it. The workflow stages are Accepted, Processing, Packed, Ready for pickup and Dispatched. Quantity-change/cancellation decisions are constrained by the order's current stage.
+Shop quantity-decision body: `{"items":[{"order_item_id":456,"accepted_quantity":2,"rejection_reason":"Only two units remain"}]}`. Each row requires a distinct order item ID and non-negative accepted quantity; rejection reason is optional (max 1000). Stage update body: `{"status":"processing"}`; accepted values are `processing`, `packed`, or `ready_for_pickup`. Item cancellation request body: `{"quantity":1,"reason":"Item unavailable"}` (quantity at least 1; reason required, max 1000). Shop return response body: `{"response":"accept","note":"We accept the return."}`; response is `accept` or `dispute`, and note is required (max 2000). A shop cannot bypass customer approval where a quantity change requires it. The workflow stages are Accepted, Processing, Packed, Ready for pickup and Dispatched. Quantity-change/cancellation decisions are constrained by the order's current stage.
 
 ### 3.7 Payouts, category requests and notifications
 
@@ -392,7 +392,7 @@ Fulfillment decision and cancellation payloads are item-level and validated by `
 
 Category request body: `name` (required, max 255), `reason` (optional, max 1000), `suggested_parent_id` (optional active category ID). Only pending requests can be edited or deleted.
 
-Payout request body is validated by `PayoutRequestController::store`; the controller's current rules govern amount and destination details. Do not treat a payout request as an immediate bank transfer: platform approval and status processing are separate.
+Payout request body: `{"amount":"500.00","payment_method":"BANK_TRANSFER","payment_details":{"account_name":"Account holder","bank_name":"Bank","account_number":"0000000000"}}`. Required fields are `amount` (numeric, two decimal places, minimum 100), `payment_method` (`ESEWA`, `KHALTI`, or `BANK_TRANSFER`) and non-empty `payment_details` array. Amount cannot exceed available shop balance, and only one pending request per shop is allowed. Do not treat a payout request as an immediate bank transfer: platform approval and status processing are separate. Super-admin status body accepts `approved`, `rejected`, or `completed`, plus optional `admin_note` (max 500).
 
 ## 4. Super-admin API (`/superadmin`)
 
@@ -412,7 +412,7 @@ Every route in this section requires `auth:admin` and `super_admin`.
 | POST | `/superadmin/restore/{id}` | Restore soft-deleted vendor |
 | PATCH | `/superadmin/business-authorization/{id}` | Change vendor business authorization |
 
-KYC/status/authorization actions require the exact status or authorization fields accepted by `AdminManagementController`. KYC documents are private files; use the authenticated endpoint rather than attempting to construct a public storage URL.
+KYC status body: `{"status":"rejected","reason":"Document is unreadable"}`; status is `verified`, `rejected`, or `pending`, and reason is required when rejected (max 255). Account status body: `{"status":"suspended"}`; values are `active`, `pending`, or `suspended`. Business authorization body: `{"is_verified":true}`; granting it requires active account status and verified KYC. Vendor list query filters include `search`, `status`, `kyc_status`, and `only_trashed`. KYC document type is `id_proof` or `license`. KYC documents are private files; use the authenticated endpoint rather than attempting to construct a public storage URL. Permanent vendor deletion currently returns HTTP 409 and is disabled.
 
 ### 4.2 Payouts and refunds
 
@@ -480,7 +480,7 @@ Brand create requires `name` and `slug` (slug is generated from name when omitte
 | POST | `/superadmin/deliveries/{id}/regenerate-otp` | Regenerate delivery OTP |
 | POST | `/superadmin/deliveries/{id}/returned-to-shop` | Confirm parcel returned to shop |
 
-Status body: `{"status":"in_transit"}`; allowed values are `assigned`, `picked_up`, `in_transit`, `out_for_delivery`.
+Status body: `{"status":"in_transit"}`; allowed values are `assigned`, `picked_up`, `in_transit`, `out_for_delivery`. The delivery list has no request filters in its controller and returns 20 records per page.
 
 OTP verification body:
 
@@ -511,7 +511,7 @@ Failed-attempt body: required `reason` (max 1000), required `responsibility` (sa
 | POST | `/superadmin/returns/{returnId}/collected` | Mark returned parcel collected |
 | POST | `/superadmin/returns/{returnId}/inspection` | Record item inspection and resulting stock/refund adjustments |
 
-These actions are service-guarded by order/return state and outstanding quantities. The inspection endpoint accepts the inspection rows validated by `FulfillmentController::inspectReturn`; the exact fields must match the current controller contract. Inspection may update stock and financial records, so clients must not blindly replay a changed inspection payload.
+Cancellation decision body: `{"decision":"approved","note":"Approved after review"}`; decision is `approved` or `rejected`, note optional (max 1000). Platform return decision body: `{"decision":"approved","note":"Return approved","responsibility":"shop","items":[{"return_item_id":789,"approved_quantity":1}]}`. Decision is required; for approval, responsibility is required (`shop`, `customer`, `platform`, or `delivery_provider`) and items is a non-empty array with distinct return item IDs and non-negative approved quantities. Rejection may omit responsibility/items. Inspection body: `{"items":[{"return_item_id":789,"received_quantity":1,"condition":"resalable"}]}`; each row requires a distinct return item ID, non-negative received quantity and condition `resalable`, `damaged`, or `incomplete`. These actions are service-guarded by order/return state and outstanding quantities. Inspection may update stock and financial records, so clients must not blindly replay a changed inspection payload.
 
 ### 4.6 Review moderation and notifications
 
