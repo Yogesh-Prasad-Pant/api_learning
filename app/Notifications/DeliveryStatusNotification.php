@@ -5,10 +5,12 @@ namespace App\Notifications;
 use App\Models\Delivery;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
 
-class DeliveryStatusNotification extends Notification implements ShouldQueue
+
+class DeliveryStatusNotification extends Notification implements ShouldQueue, ShouldBeEncrypted
 {
     use Queueable;
 
