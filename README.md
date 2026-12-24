@@ -1,59 +1,151 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# Nepal Hyperlocal API
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+Backend API for a hyperlocal marketplace that connects customers with nearby shops. The platform maintains a shared product catalogue, shop-specific listings and inventory, customer carts, checkout groups, payment collection, shop-wise orders, fulfillment, delivery, returns, refunds, vendor settlements, and review moderation.
 
-## About Laravel
+This repository contains the Laravel backend. It does not imply that a customer-facing web or mobile frontend is included.
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+## Main capabilities
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+- Customer registration, login, password recovery, profile and saved addresses.
+- Public shop storefronts, marketplace product discovery, categories, brands, and reviews.
+- Guest and authenticated carts, including guest-cart merge/synchronization.
+- Checkout preparation, COD/online grouping, stock reservations, and reservation expiry.
+- Platform-level eSewa and Khalti payment initiation and callback verification.
+- Shop-wise orders, item-level fulfillment decisions, cancellation requests, delivery attempts and OTP confirmation.
+- Returns, inspection, refunds, vendor payout requests and settlement records.
+- Vendor shop/product management and super-admin controls for KYC, catalogue, categories, brands, refunds, deliveries and review moderation.
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+## Technology
 
-## Learning Laravel
+- PHP 8.2+
+- Laravel 12
+- Laravel Sanctum personal access tokens
+- Relational database configured through Laravel's database environment variables
+- Database-backed queue and scheduled tasks (configuration-dependent)
+- eSewa and Khalti payment integrations
 
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework. You can also check out [Laravel Learn](https://laravel.com/learn), where you will be guided through building a modern Laravel application.
+## Repository layout
 
-If you don't feel like reading, [Laracasts](https://laracasts.com) can help. Laracasts contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
+| Path | Responsibility |
+|---|---|
+| `app/Http/Controllers` | HTTP endpoints and request validation |
+| `app/Services` | Checkout, payment, cart, fulfillment, return and settlement workflows |
+| `app/Models` | Eloquent models and relationships |
+| `database/migrations` | Database schema and indexes |
+| `routes/customer.php` | Customer and public marketplace API |
+| `routes/admin.php` | Vendor API |
+| `routes/superadmin.php` | Platform administration API |
+| `routes/payment.php` | Payment initiation and gateway callbacks |
+| `routes/console.php` | Scheduled maintenance tasks |
+| `ADMIN_API_DOCS.md` | API reference for all route groups |
 
-## Laravel Sponsors
+## Local setup
 
-We would like to extend our thanks to the following sponsors for funding Laravel development. If you are interested in becoming a sponsor, please visit the [Laravel Partners program](https://partners.laravel.com).
+Requirements: PHP 8.2+, Composer, a supported database, and the PHP extensions required by Laravel and the installed packages.
 
-### Premium Partners
+```bash
+git clone https://github.com/Yogesh-Prasad-Pant/api_learning.git
+cd api_learning
+composer install
+cp .env.example .env
+php artisan key:generate
+```
 
-- **[Vehikl](https://vehikl.com)**
-- **[Tighten Co.](https://tighten.co)**
-- **[Kirschbaum Development Group](https://kirschbaumdevelopment.com)**
-- **[64 Robots](https://64robots.com)**
-- **[Curotec](https://www.curotec.com/services/technologies/laravel)**
-- **[DevSquad](https://devsquad.com/hire-laravel-developers)**
-- **[Redberry](https://redberry.international/laravel-development)**
-- **[Active Logic](https://activelogic.com)**
+Configure `.env` for your local database and integrations before migrating. At minimum, review:
 
-## Contributing
+- `APP_NAME`, `APP_ENV`, `APP_KEY`, `APP_DEBUG`, `APP_URL`
+- `DB_CONNECTION` and the matching database host, port, database, username and password
+- `CACHE_STORE` and `QUEUE_CONNECTION`
+- `MAIL_MAILER` and the mail transport settings
+- `FILESYSTEM_DISK`
+- eSewa and Khalti credentials/settings under the `services` configuration
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+The committed `.env.example` is the source for the exact environment variable names. Do not commit real credentials or production secrets.
 
-## Code of Conduct
+Run migrations:
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+```bash
+php artisan migrate
+```
 
-## Security Vulnerabilities
+If the application uses public-disk images, create the storage symlink:
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+```bash
+php artisan storage:link
+```
+
+Start the API locally:
+
+```bash
+php artisan serve
+```
+
+The default local URL is `http://127.0.0.1:8000`. The custom API route groups are mounted at `/customer`, `/admin`, `/superadmin`, and `/payments` (not under an additional `/api` prefix). See [API documentation](ADMIN_API_DOCS.md) for the route list and request contracts.
+
+## Background processing
+
+The application schedules checkout-reservation expiry and customer quantity-approval reminder/expiry tasks in `routes/console.php`. In a deployment, configure Laravel's scheduler to run every minute:
+
+```bash
+php artisan schedule:run
+```
+
+For a continuously running local scheduler, use:
+
+```bash
+php artisan schedule:work
+```
+
+Queued notifications require a queue worker. With the database queue configured:
+
+```bash
+php artisan queue:work database --tries=3 --timeout=60
+```
+
+Run the scheduler and queue worker as separate processes in production. A successful API deployment alone does not prove that either background process is running.
+
+## Tests and code checks
+
+Run the test suite:
+
+```bash
+php artisan test
+```
+
+Check patch formatting before committing:
+
+```bash
+git diff --check
+```
+
+Use the test database configured for the environment; do not run destructive test/migration commands against production data.
+
+## Deployment notes
+
+The repository has previously been deployed to Render, with the production API URL:
+
+`https://nepal-hyperlocal-api.onrender.com`
+
+Set production environment variables in the hosting provider rather than committing an environment file. Configure the web service, database connectivity, writable storage, queue worker and scheduler separately. Confirm payment gateway callback URLs and credentials against the production environment before accepting real payments.
+
+Do not assume the queue worker, scheduler, mail delivery, storage access or payment credentials are operational merely because the web service is reachable.
+
+## Business rules worth knowing
+
+- A vendor can manage/operate a shop only when the account is active, KYC-verified and business-authorized (`is_verified`). Shop onboarding and product preparation are separate from permission to sell.
+- Shop `is_open` is a physical-visit indicator; it is not the switch that determines whether online checkout is possible.
+- A checkout has at most two payment categories: one COD group and one Online group. The Online group may contain eligible items from multiple shops. The customer chooses one platform gateway (eSewa or Khalti) for that online group.
+- Shops do not receive gateway payments directly. The platform records shop-wise orders/allocations and handles vendor settlement.
+- Stock is reserved during checkout. Successful online payment confirms the group and deducts stock; expired or released reservations return availability.
+- Orders are shop-wise. Fulfillment, delivery, returns and financial records are tracked against those orders and their items.
+- COD is collected on delivery; an uncollected COD order is not treated as a gateway payment refund.
+
+These are implementation rules, not a promise that every operational process is automated. For example, refund completion and production queue execution require the configured operational processes.
+
+## API reference
+
+See [ADMIN_API_DOCS.md](ADMIN_API_DOCS.md) for authentication, endpoint purposes, request formats, validation notes, and workflow details.
 
 ## License
 
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+Review the repository's `LICENSE` file (if present) before redistributing or deploying this project.
