@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\DB;
 
 class StockAdjustmentService
 {
+    
     public function increase(
         OrderItem $item,
         int $quantity,
@@ -23,16 +24,25 @@ class StockAdjustmentService
         return DB::transaction(function () use (
             $item, $quantity, $reason, $referenceKey, $actor
         ) {
+            // Fast path for an adjustment that already exists.
             $existing = StockAdjustment::where('reference_key', $referenceKey)->first();
 
             if ($existing) {
                 return $existing;
             }
 
+            // Lock the inventory row before checking again.
             $product = ShopProduct::withTrashed()
                 ->whereKey($item->shop_product_id)
                 ->lockForUpdate()
                 ->firstOrFail();
+
+            // Another request may have created this adjustment while we waited.
+            $existing = StockAdjustment::where('reference_key', $referenceKey)->first();
+
+            if ($existing) {
+                return $existing;
+            }
 
             $before = (int) $product->stock;
             $after = $before + $quantity;
