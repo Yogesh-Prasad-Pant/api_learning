@@ -1,0 +1,18 @@
+$kind: http-request
+name: "❌ 422 query per_page: decimal instead of integer"
+url: "{{base_url}}/admin/products/all?per_page=1.5"
+method: GET
+headers:
+  Accept: application/json
+  X-Shop-Id: "{{shop_id}}"
+queryParams:
+  per_page: "1.5"
+auth:
+  type: bearer
+  credentials:
+    token: "{{vendor_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 422", () => pm.expect(pm.response.code).to.be.oneOf([422]));
+    language: text/javascript
+order: 17000

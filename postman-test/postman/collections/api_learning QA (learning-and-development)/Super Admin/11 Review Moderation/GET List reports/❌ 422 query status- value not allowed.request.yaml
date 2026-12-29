@@ -1,0 +1,17 @@
+$kind: http-request
+name: "❌ 422 query status: value not allowed"
+url: "{{base_url}}/superadmin/reviews/reports?status=invalid_value"
+method: GET
+headers:
+  Accept: application/json
+queryParams:
+  status: invalid_value
+auth:
+  type: bearer
+  credentials:
+    token: "{{superadmin_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 422", () => pm.expect(pm.response.code).to.be.oneOf([422]));
+    language: text/javascript
+order: 2000

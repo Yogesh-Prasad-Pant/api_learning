@@ -1,0 +1,23 @@
+# Use this workspace to collaborate
+workspace:
+  id: 91ae3cab-685e-4c7c-a440-f9b0cc8b81f6
+
+# Each entry here maps a local resource to one or more corresponding objects in Postman Cloud
+
+cloudResources:
+  collections:
+    ../postman/collections/Nepal Hyperlocal - API acceptance test: 57170313-9373b5d7-6a65-4111-a59c-eafd85ff53fd
+    ../postman/collections/api_learning QA (learning-and-development): 2e004dfa-972b-4df5-8c1c-a9fa8dfb6062
+  environments:
+    ../postman/environments/Nepal Hyperlocal - Local.environment.yaml: 57170313-4539c3da-aba6-481d-801b-bbdeef4b9c04
+  globals:
+    ../postman/globals/workspace.globals.yaml: 350148d1-578a-4995-855f-c5a4548c4ec6
+
+dependencies:
+  environments: {}
+
+# All resources in the `postman/` folder are automatically registered in Local View.
+# Point to additional files outside the `postman/` folder to register them individually. Example:
+#localResources:
+#  collections:
+#    - ../tests/E2E Test Collection/

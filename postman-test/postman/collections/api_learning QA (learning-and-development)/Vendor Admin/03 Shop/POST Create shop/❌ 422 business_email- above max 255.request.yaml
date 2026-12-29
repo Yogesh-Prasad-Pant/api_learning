@@ -1,0 +1,33 @@
+$kind: http-request
+name: "❌ 422 business_email: above max 255"
+url: "{{base_url}}/admin/shops"
+method: POST
+headers:
+  Accept: application/json
+body:
+  type: json
+  content: |-
+    {
+      "shop_name": "QA Shop {{$timestamp}}",
+      "description": "Test shop",
+      "business_email": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "contact_no": "9800000004",
+      "address": "Dhangadhi",
+      "theme_color": "#336699",
+      "opening_hours": {
+        "sunday": "9-17"
+      },
+      "accepted_payment_methods": [
+        "cod",
+        "esewa"
+      ]
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{vendor_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 422", () => pm.expect(pm.response.code).to.be.oneOf([422]));
+    language: text/javascript
+order: 9000

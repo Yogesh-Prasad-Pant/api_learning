@@ -1,0 +1,24 @@
+$kind: http-request
+name: 🔒 401/403 Wrong role token
+url: "{{base_url}}/admin/update"
+method: PUT
+headers:
+  Accept: application/json
+body:
+  type: json
+  content: |-
+    {
+      "name": "Vendor One",
+      "contact_no": "9800000003",
+      "address": "Dhangadhi",
+      "email": "{{vendor_email}}"
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{customer_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 401/403", () => pm.expect(pm.response.code).to.be.oneOf([401, 403]));
+    language: text/javascript
+order: 15000

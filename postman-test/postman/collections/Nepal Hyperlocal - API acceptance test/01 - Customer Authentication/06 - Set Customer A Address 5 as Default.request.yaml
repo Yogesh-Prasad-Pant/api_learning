@@ -1,0 +1,8 @@
+$kind: http-request
+url: "{{base_url}}/customer/addresses/default/5"
+method: PATCH
+auth:
+  type: bearer
+  credentials:
+    token: "{{customer_token}}"
+order: 6000

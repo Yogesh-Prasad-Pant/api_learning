@@ -1,0 +1,30 @@
+$kind: http-request
+name: "❌ 422 max_order: decimal instead of integer"
+url: "{{base_url}}/admin/products/local/{{shop_product_id}}"
+method: PUT
+headers:
+  Accept: application/json
+  X-Shop-Id: "{{shop_id}}"
+body:
+  type: json
+  content: |-
+    {
+      "price": 600,
+      "sale_price": 550,
+      "stock": 30,
+      "min_order": 1,
+      "max_order": 1.5,
+      "is_available": true,
+      "sale_start": "2027-01-01",
+      "sale_end": "2027-02-01",
+      "shop_sku": "UPD-{{$timestamp}}"
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{vendor_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 422", () => pm.expect(pm.response.code).to.be.oneOf([422]));
+    language: text/javascript
+order: 13000

@@ -1,0 +1,8 @@
+$kind: http-request
+url: "{{base_url}}/customer/addresses/show/5"
+method: GET
+auth:
+  type: bearer
+  credentials:
+    token: "{{customer2_token}}"
+order: 11000

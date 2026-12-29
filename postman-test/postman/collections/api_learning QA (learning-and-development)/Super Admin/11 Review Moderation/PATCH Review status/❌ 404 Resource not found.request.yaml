@@ -1,0 +1,21 @@
+$kind: http-request
+url: "{{base_url}}/superadmin/reviews/999999999/status"
+method: PATCH
+headers:
+  Accept: application/json
+body:
+  type: json
+  content: |-
+    {
+      "status": "approved",
+      "moderation_note": "ok"
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{superadmin_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 404", () => pm.expect(pm.response.code).to.be.oneOf([404]));
+    language: text/javascript
+order: 10000

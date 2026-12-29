@@ -1,0 +1,31 @@
+$kind: http-request
+name: "❌ 422 attributes: not an array"
+url: "{{base_url}}/superadmin/categories/{{new_category_id}}"
+method: POST
+headers:
+  Accept: application/json
+body:
+  type: json
+  content: |-
+    {
+      "name": "QA Cat {{$timestamp}}",
+      "slug": "qa-cat-{{$timestamp}}",
+      "icon": "box",
+      "description": "x",
+      "meta_title": "x",
+      "is_active": true,
+      "is_featured": false,
+      "is_menu": false,
+      "order_priority": 1,
+      "commission_rate": 10,
+      "attributes": "text"
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{superadmin_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 422", () => pm.expect(pm.response.code).to.be.oneOf([422]));
+    language: text/javascript
+order: 19000

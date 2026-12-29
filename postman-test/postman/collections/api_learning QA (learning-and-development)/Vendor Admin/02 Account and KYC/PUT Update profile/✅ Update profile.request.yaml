@@ -1,0 +1,23 @@
+$kind: http-request
+url: "{{base_url}}/admin/update"
+method: PUT
+headers:
+  Accept: application/json
+body:
+  type: json
+  content: |-
+    {
+      "name": "Vendor One",
+      "contact_no": "9800000003",
+      "address": "Dhangadhi",
+      "email": "{{vendor_email}}"
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{vendor_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 200/201", () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));
+    language: text/javascript
+order: 1000

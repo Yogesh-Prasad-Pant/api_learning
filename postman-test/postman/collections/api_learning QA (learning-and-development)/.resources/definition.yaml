@@ -1,0 +1,6 @@
+$kind: collection
+description: ""
+scripts:
+  - type: http:beforeRequest
+    code: if (!pm.environment.get("session_id")) pm.environment.set("session_id", "guest-" + Date.now());
+    language: text/javascript

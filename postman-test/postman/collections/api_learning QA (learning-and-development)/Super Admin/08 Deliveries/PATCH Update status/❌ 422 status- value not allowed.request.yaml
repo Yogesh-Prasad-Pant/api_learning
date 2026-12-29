@@ -1,0 +1,21 @@
+$kind: http-request
+name: "❌ 422 status: value not allowed"
+url: "{{base_url}}/superadmin/deliveries/{{delivery_id}}/status"
+method: PATCH
+headers:
+  Accept: application/json
+body:
+  type: json
+  content: |-
+    {
+      "status": "invalid_value"
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{superadmin_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 422", () => pm.expect(pm.response.code).to.be.oneOf([422]));
+    language: text/javascript
+order: 4000

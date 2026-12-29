@@ -1,0 +1,27 @@
+$kind: http-request
+name: "❌ 422 email: above max 255"
+url: "{{base_url}}/customer/register"
+method: POST
+headers:
+  Accept: application/json
+body:
+  type: json
+  content: |-
+    {
+      "name": "Test User",
+      "email": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "password": "Password123",
+      "phone": "{{new_customer_phone}}"
+    }
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: pm.test("status 422", () => pm.expect(pm.response.code).to.be.oneOf([422]));
+    language: text/javascript
+  - type: beforeRequest
+    code: |-
+      const n = Date.now(); pm.environment.set("new_customer_email", `qa${n}@example.com`); pm.environment.set("new_customer_phone", `98${String(n).slice(-8)}`);
+      setTimeout(() => {}, Number(pm.environment.get("throttle_delay_ms") || 21000));
+    language: text/javascript
+order: 9000

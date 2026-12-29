@@ -1,0 +1,23 @@
+$kind: http-request
+url: "{{base_url}}/customer/profile"
+method: POST
+headers:
+  Accept: application/json
+body:
+  type: json
+  content: |-
+    {
+      "name": "Updated Name",
+      "phone": "9800000001",
+      "city": "Dhangadhi",
+      "address": "Main Road"
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{invalid_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 401", () => pm.expect(pm.response.code).to.be.oneOf([401]));
+    language: text/javascript
+order: 13000

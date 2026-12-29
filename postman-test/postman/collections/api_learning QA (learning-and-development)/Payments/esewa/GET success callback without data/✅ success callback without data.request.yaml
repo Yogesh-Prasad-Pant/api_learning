@@ -1,0 +1,12 @@
+$kind: http-request
+url: "{{base_url}}/payments/esewa/success"
+method: GET
+headers:
+  Accept: application/json
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: pm.test("status 400", () => pm.expect(pm.response.code).to.be.oneOf([400]));
+    language: text/javascript
+order: 1000

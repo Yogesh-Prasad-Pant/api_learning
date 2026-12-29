@@ -1,0 +1,27 @@
+$kind: http-request
+name: "❌ 422 items.*.return_item_id: decimal instead of integer"
+url: "{{base_url}}/superadmin/returns/{{return_id}}/inspection"
+method: POST
+headers:
+  Accept: application/json
+body:
+  type: json
+  content: |-
+    {
+      "items": [
+        {
+          "return_item_id": 1.5,
+          "received_quantity": 1,
+          "condition": "resalable"
+        }
+      ]
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{superadmin_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 422", () => pm.expect(pm.response.code).to.be.oneOf([422]));
+    language: text/javascript
+order: 7000

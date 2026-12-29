@@ -1,0 +1,29 @@
+$kind: http-request
+name: "❌ 422 attributes: not an array"
+url: "{{base_url}}/admin/products/global/{{product_id}}"
+method: PUT
+headers:
+  Accept: application/json
+  X-Shop-Id: "{{shop_id}}"
+body:
+  type: json
+  content: |-
+    {
+      "name": "QA Global",
+      "category_id": {{category_id}},
+      "brand_id": {{brand_id}},
+      "unit": "pcs",
+      "description": "x",
+      "video_url": "https://example.com/v",
+      "attributes": "text",
+      "has_variants": false
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{vendor_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 422", () => pm.expect(pm.response.code).to.be.oneOf([422]));
+    language: text/javascript
+order: 13000

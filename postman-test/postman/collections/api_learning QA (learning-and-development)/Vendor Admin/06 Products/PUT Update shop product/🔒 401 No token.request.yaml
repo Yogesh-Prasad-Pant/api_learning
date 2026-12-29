@@ -1,0 +1,27 @@
+$kind: http-request
+url: "{{base_url}}/admin/products/local/{{shop_product_id}}"
+method: PUT
+headers:
+  Accept: application/json
+  X-Shop-Id: "{{shop_id}}"
+body:
+  type: json
+  content: |-
+    {
+      "price": 600,
+      "sale_price": 550,
+      "stock": 30,
+      "min_order": 1,
+      "max_order": 10,
+      "is_available": true,
+      "sale_start": "2027-01-01",
+      "sale_end": "2027-02-01",
+      "shop_sku": "UPD-{{$timestamp}}"
+    }
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: pm.test("status 401", () => pm.expect(pm.response.code).to.be.oneOf([401]));
+    language: text/javascript
+order: 23000

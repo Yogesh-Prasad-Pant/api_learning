@@ -1,0 +1,15 @@
+$kind: http-request
+name: "❌ 422 query brand_id: decimal instead of integer"
+url: "{{base_url}}/customer/marketplace/products?brand_id=1.5"
+method: GET
+headers:
+  Accept: application/json
+queryParams:
+  brand_id: "1.5"
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: pm.test("status 422", () => pm.expect(pm.response.code).to.be.oneOf([422]));
+    language: text/javascript
+order: 6000

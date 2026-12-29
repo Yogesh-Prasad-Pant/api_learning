@@ -1,0 +1,15 @@
+$kind: http-request
+name: "❌ 422 query per_page: not a number"
+url: "{{base_url}}/customer/products/{{product_slug}}/reviews?per_page=abc"
+method: GET
+headers:
+  Accept: application/json
+queryParams:
+  per_page: abc
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: pm.test("status 422", () => pm.expect(pm.response.code).to.be.oneOf([422]));
+    language: text/javascript
+order: 2000

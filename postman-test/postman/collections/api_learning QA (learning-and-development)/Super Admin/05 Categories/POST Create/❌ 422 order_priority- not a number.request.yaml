@@ -1,0 +1,36 @@
+$kind: http-request
+name: "❌ 422 order_priority: not a number"
+url: "{{base_url}}/superadmin/categories"
+method: POST
+headers:
+  Accept: application/json
+body:
+  type: json
+  content: |-
+    {
+      "name": "QA Cat {{$timestamp}}",
+      "slug": "qa-cat-{{$timestamp}}",
+      "icon": "box",
+      "description": "x",
+      "meta_title": "x",
+      "is_active": true,
+      "is_featured": false,
+      "is_menu": false,
+      "order_priority": "abc",
+      "commission_rate": 10,
+      "attributes": {
+        "size": [
+          "S",
+          "M"
+        ]
+      }
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{superadmin_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 422", () => pm.expect(pm.response.code).to.be.oneOf([422]));
+    language: text/javascript
+order: 16000

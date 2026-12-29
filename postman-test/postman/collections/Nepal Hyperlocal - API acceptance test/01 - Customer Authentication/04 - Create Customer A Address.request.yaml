@@ -1,0 +1,31 @@
+$kind: http-request
+url: "{{base_url}}/customer/addresses"
+method: POST
+body:
+  type: json
+  content: "{\r
+
+    \  \"full_name\": \"Test Customer One\",\r
+
+    \  \"phone\": \"9800000101\",\r
+
+    \  \"address_line_1\": \"House 10, Main Road\",\r
+
+    \  \"address_line_2\": \"Near Test Market\",\r
+
+    \  \"city\": \"Kathmandu\",\r
+
+    \  \"state\": \"Bagmati\",\r
+
+    \  \"postal_code\": \"44600\",\r
+
+    \  \"country\": \"Nepal\",\r
+
+    \  \"is_default\": true\r
+
+    }"
+auth:
+  type: bearer
+  credentials:
+    token: "{{customer_token}}"
+order: 4000

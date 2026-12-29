@@ -1,0 +1,19 @@
+$kind: http-request
+url: "{{base_url}}/customer/cart"
+method: POST
+headers:
+  Accept: application/json
+  X-Session-ID: "{{session_id}}"
+body:
+  type: json
+  content: |-
+    {
+      "shop_product_id": {{shop_product_id}}
+    }
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: pm.test("status 422", () => pm.expect(pm.response.code).to.be.oneOf([422]));
+    language: text/javascript
+order: 4000

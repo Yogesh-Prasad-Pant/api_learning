@@ -1,0 +1,21 @@
+$kind: http-request
+url: POST {{base_url}}/admin/register-request
+method: POST
+body:
+  type: json
+  content: "\r
+
+    {\r
+
+    \  \"name\": \"Test Vendor One\",\r
+
+    \  \"email\": \"test.vendor1@example.com\",\r
+
+    \  \"password\": \"LocalTest@12345\",\r
+
+    \  \"contact_no\": \"9800000201\",\r
+
+    \  \"address\": \"Test Market, Kathmandu\"\r
+
+    }\r\n"
+order: 1000

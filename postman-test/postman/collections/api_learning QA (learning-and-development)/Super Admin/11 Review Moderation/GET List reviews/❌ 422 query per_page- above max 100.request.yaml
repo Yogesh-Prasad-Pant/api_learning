@@ -1,0 +1,17 @@
+$kind: http-request
+name: "❌ 422 query per_page: above max 100"
+url: "{{base_url}}/superadmin/reviews?per_page=101"
+method: GET
+headers:
+  Accept: application/json
+queryParams:
+  per_page: "101"
+auth:
+  type: bearer
+  credentials:
+    token: "{{superadmin_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 422", () => pm.expect(pm.response.code).to.be.oneOf([422]));
+    language: text/javascript
+order: 5000

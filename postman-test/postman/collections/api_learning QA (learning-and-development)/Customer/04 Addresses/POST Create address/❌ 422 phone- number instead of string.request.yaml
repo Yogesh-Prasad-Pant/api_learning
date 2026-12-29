@@ -1,0 +1,29 @@
+$kind: http-request
+name: "❌ 422 phone: number instead of string"
+url: "{{base_url}}/customer/addresses"
+method: POST
+headers:
+  Accept: application/json
+body:
+  type: json
+  content: |-
+    {
+      "full_name": "Test User",
+      "phone": 12345,
+      "address_line_1": "Main Road",
+      "address_line_2": "Ward 1",
+      "city": "Dhangadhi",
+      "state": "Sudurpashchim",
+      "postal_code": "10900",
+      "country": "Nepal",
+      "is_default": false
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{customer_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 422", () => pm.expect(pm.response.code).to.be.oneOf([422]));
+    language: text/javascript
+order: 7000

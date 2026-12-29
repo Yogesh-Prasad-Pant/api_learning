@@ -1,0 +1,12 @@
+$kind: http-request
+url: "{{base_url}}/payments/esewa/failure"
+method: GET
+headers:
+  Accept: application/json
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: pm.test("no server error", () => pm.expect(pm.response.code).to.be.below(500));
+    language: text/javascript
+order: 1000

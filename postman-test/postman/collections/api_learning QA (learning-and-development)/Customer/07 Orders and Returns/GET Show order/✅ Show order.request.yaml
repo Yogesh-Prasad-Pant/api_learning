@@ -1,0 +1,16 @@
+$kind: http-request
+url: "{{base_url}}/customer/orders/{{order_id}}"
+method: GET
+headers:
+  Accept: application/json
+auth:
+  type: bearer
+  credentials:
+    token: "{{customer_token}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("status 200/201", () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));
+      const d=(pm.response.code<300 && pm.response.json().data)||{}; const i=(d.order_items||d.items||[])[0]; if (i) pm.environment.set("order_item_id", i.id); if (d.order_number) pm.environment.set("order_number", d.order_number);
+    language: text/javascript
+order: 1000

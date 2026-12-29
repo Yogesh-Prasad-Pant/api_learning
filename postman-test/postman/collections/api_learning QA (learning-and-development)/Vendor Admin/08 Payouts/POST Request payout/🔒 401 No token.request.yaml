@@ -1,0 +1,23 @@
+$kind: http-request
+url: "{{base_url}}/admin/shop/payout-requests"
+method: POST
+headers:
+  Accept: application/json
+  X-Shop-Id: "{{shop_id}}"
+body:
+  type: json
+  content: |-
+    {
+      "amount": 100,
+      "payment_method": "ESEWA",
+      "payment_details": {
+        "account": "9800000000"
+      }
+    }
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: pm.test("status 401", () => pm.expect(pm.response.code).to.be.oneOf([401]));
+    language: text/javascript
+order: 12000

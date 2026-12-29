@@ -1,0 +1,23 @@
+$kind: http-request
+name: "❌ 422 moderation_note: number instead of string"
+url: "{{base_url}}/superadmin/reviews/reports/{{report_id}}"
+method: PATCH
+headers:
+  Accept: application/json
+body:
+  type: json
+  content: |-
+    {
+      "status": "reviewed",
+      "moderation_note": 12345,
+      "review_status": "hidden"
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{superadmin_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 422", () => pm.expect(pm.response.code).to.be.oneOf([422]));
+    language: text/javascript
+order: 5000

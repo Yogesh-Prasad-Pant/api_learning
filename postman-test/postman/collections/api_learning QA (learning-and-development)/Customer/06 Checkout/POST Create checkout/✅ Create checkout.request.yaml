@@ -1,0 +1,46 @@
+$kind: http-request
+url: "{{base_url}}/customer/checkout"
+method: POST
+headers:
+  Accept: application/json
+body:
+  type: json
+  content: |-
+    {
+      "customer_name": "Test User",
+      "customer_phone": "9800000000",
+      "shipping_address": {
+        "full_name": "Test User",
+        "phone": "9800000000",
+        "address_line_1": "Main Road",
+        "city": "Dhangadhi",
+        "country": "Nepal"
+      },
+      "billing_address": {
+        "full_name": "Test User",
+        "phone": "9800000000",
+        "address_line_1": "Main Road",
+        "city": "Dhangadhi",
+        "country": "Nepal"
+      },
+      "customer_note": "Call first",
+      "payment_methods": {
+        "{{shop_id}}": "cod"
+      }
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{customer_token}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("status 200/201", () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));
+      if (pm.response.code < 300) {
+       const find = (o) => { if (!o || typeof o !== "object") return; if (!Array.isArray(o) && o.id !== undefined) return o.id; for (const v of Object.values(o)) { const r = find(v); if (r !== undefined) return r; } };
+       const j = pm.response.json(); const id = find(j.data !== undefined ? j.data : j);
+       if (id !== undefined) pm.environment.set("checkout_id", id);
+      }
+      const d=(pm.response.code<300 && pm.response.json().data)||{}; const g=(d.groups||(d.checkout&&d.checkout.groups)||[])[0]; if (g) pm.environment.set("group_id", g.id);
+    language: text/javascript
+order: 1000

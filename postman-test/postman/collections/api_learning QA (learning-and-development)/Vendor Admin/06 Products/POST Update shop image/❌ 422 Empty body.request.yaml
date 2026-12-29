@@ -1,0 +1,18 @@
+$kind: http-request
+url: "{{base_url}}/admin/products/local/image/{{shop_product_id}}"
+method: POST
+headers:
+  Accept: application/json
+  X-Shop-Id: "{{shop_id}}"
+body:
+  type: json
+  content: "{}"
+auth:
+  type: bearer
+  credentials:
+    token: "{{vendor_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 422", () => pm.expect(pm.response.code).to.be.oneOf([422]));
+    language: text/javascript
+order: 2000

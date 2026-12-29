@@ -1,0 +1,30 @@
+$kind: http-request
+name: "❌ 422 items.*.order_item_id: duplicate"
+url: "{{base_url}}/customer/orders/{{order_id}}/quantity-decisions"
+method: POST
+headers:
+  Accept: application/json
+body:
+  type: json
+  content: |-
+    {
+      "items": [
+        {
+          "order_item_id": {{order_item_id}},
+          "decision": "approved"
+        },
+        {
+          "order_item_id": {{order_item_id}},
+          "decision": "approved"
+        }
+      ]
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{customer_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 422", () => pm.expect(pm.response.code).to.be.oneOf([422]));
+    language: text/javascript
+order: 8000

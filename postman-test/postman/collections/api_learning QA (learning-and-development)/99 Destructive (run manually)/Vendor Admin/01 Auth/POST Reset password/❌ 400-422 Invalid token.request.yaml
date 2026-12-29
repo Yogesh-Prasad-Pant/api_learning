@@ -1,0 +1,25 @@
+$kind: http-request
+name: ❌ 400/422 Invalid token
+url: "{{base_url}}/admin/reset-password"
+method: POST
+headers:
+  Accept: application/json
+body:
+  type: json
+  content: |-
+    {
+      "email": "{{reset_email}}",
+      "token": "bad-token",
+      "password": "NewPassword123",
+      "password_confirmation": "NewPassword123"
+    }
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: pm.test("status 400/422", () => pm.expect(pm.response.code).to.be.oneOf([400, 422]));
+    language: text/javascript
+  - type: beforeRequest
+    code: setTimeout(() => {}, Number(pm.environment.get("throttle_delay_ms") || 21000));
+    language: text/javascript
+order: 11000

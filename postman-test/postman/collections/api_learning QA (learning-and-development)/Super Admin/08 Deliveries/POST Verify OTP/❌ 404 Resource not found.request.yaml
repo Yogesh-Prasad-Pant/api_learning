@@ -1,0 +1,28 @@
+$kind: http-request
+url: "{{base_url}}/superadmin/deliveries/999999999/verify-otp"
+method: POST
+headers:
+  Accept: application/json
+body:
+  type: json
+  content: |-
+    {
+      "otp": "{{delivery_otp}}",
+      "items": [
+        {
+          "order_item_id": {{order_item_id}},
+          "delivered_quantity": 1,
+          "failure_reason": null,
+          "responsibility": null
+        }
+      ]
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{superadmin_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 404", () => pm.expect(pm.response.code).to.be.oneOf([404]));
+    language: text/javascript
+order: 22000

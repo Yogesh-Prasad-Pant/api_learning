@@ -1,0 +1,42 @@
+$kind: http-request
+name: "❌ 422 latitude: above max 90"
+url: "{{base_url}}/admin/shop/profile"
+method: PUT
+headers:
+  Accept: application/json
+  X-Shop-Id: "{{shop_id}}"
+body:
+  type: json
+  content: |-
+    {
+      "shop_name": "QA Shop Updated {{$timestamp}}",
+      "description": "Updated",
+      "theme_color": "#112233",
+      "business_email": "shop@example.com",
+      "contact_no": "9800000004",
+      "address": "Dhangadhi",
+      "map_location": "Dhangadhi",
+      "latitude": 91,
+      "longitude": 80.6,
+      "opening_hours": {
+        "sunday": "9-17"
+      },
+      "social_links": {
+        "facebook": "https://facebook.com/x"
+      },
+      "meta_title": "Shop",
+      "meta_description": "About",
+      "accepted_payment_methods": [
+        "cod",
+        "esewa"
+      ]
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{vendor_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 422", () => pm.expect(pm.response.code).to.be.oneOf([422]));
+    language: text/javascript
+order: 14000

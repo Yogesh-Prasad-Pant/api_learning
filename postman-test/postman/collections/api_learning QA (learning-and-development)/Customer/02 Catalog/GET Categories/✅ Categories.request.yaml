@@ -1,0 +1,14 @@
+$kind: http-request
+url: "{{base_url}}/customer/categories?per_page=10"
+method: GET
+headers:
+  Accept: application/json
+queryParams:
+  per_page: "10"
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: pm.test("status 200/201", () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));
+    language: text/javascript
+order: 1000

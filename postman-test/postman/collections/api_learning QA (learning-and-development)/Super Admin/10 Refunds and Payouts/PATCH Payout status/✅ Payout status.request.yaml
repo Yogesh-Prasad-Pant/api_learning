@@ -1,0 +1,21 @@
+$kind: http-request
+url: "{{base_url}}/superadmin/payout-requests/{{payout_id}}/status"
+method: PATCH
+headers:
+  Accept: application/json
+body:
+  type: json
+  content: |-
+    {
+      "status": "approved",
+      "admin_note": "ok"
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{superadmin_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 200/201", () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));
+    language: text/javascript
+order: 1000

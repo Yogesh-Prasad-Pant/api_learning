@@ -1,0 +1,29 @@
+$kind: http-request
+url: "{{base_url}}/customer/login"
+method: POST
+body:
+  type: json
+  content: "{\r
+
+    \  \"login\": \"test.customer1@example.com\",\r
+
+    \  \"password\": \"LocalTest@12345\"\r
+
+    }"
+scripts:
+  - type: afterResponse
+    code: |-
+      const response = pm.response.json();
+
+      if (response.success && response.token) {
+          pm.environment.set("customer_token", response.token);
+          pm.environment.set("customer_id", response.user.id);
+      }
+
+      pm.test("Customer login successful", function () {
+          pm.response.to.have.status(200);
+          pm.expect(response.success).to.eql(true);
+          pm.expect(response.token).to.be.a("string");
+      });
+    language: text/javascript
+order: 2000

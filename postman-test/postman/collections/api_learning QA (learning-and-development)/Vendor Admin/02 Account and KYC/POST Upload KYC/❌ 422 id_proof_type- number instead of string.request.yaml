@@ -1,0 +1,21 @@
+$kind: http-request
+name: "❌ 422 id_proof_type: number instead of string"
+url: "{{base_url}}/admin/upload-kyc"
+method: POST
+headers:
+  Accept: application/json
+body:
+  type: json
+  content: |-
+    {
+      "id_proof_type": 12345
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{vendor_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 422", () => pm.expect(pm.response.code).to.be.oneOf([422]));
+    language: text/javascript
+order: 2000

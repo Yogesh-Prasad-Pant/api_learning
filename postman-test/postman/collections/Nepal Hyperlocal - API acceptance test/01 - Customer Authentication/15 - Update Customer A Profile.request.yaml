@@ -1,0 +1,19 @@
+$kind: http-request
+url: "{{base_url}}/customer/profile"
+method: POST
+body:
+  type: json
+  content: "{\r
+
+    \  \"name\": \"Test Customer One Updated\",\r
+
+    \  \"city\": \"Kathmandu\",\r
+
+    \  \"address\": \"New Baneshwor, Kathmandu\"\r
+
+    }"
+auth:
+  type: bearer
+  credentials:
+    token: "{{customer_token}}"
+order: 16000

@@ -1,0 +1,19 @@
+$kind: http-request
+url: "{{base_url}}/customer/addresses/5"
+method: PUT
+body:
+  type: json
+  content: "{\r
+
+    \    \"address_line_1\": \"House 30, Ring Road\",\r
+
+    \    \"address_line_2\": \"Near Central Hospital\",\r
+
+    \    \"city\": \"Kathmandu\"\r
+
+    }"
+auth:
+  type: bearer
+  credentials:
+    token: "{{customer_token}}"
+order: 7000

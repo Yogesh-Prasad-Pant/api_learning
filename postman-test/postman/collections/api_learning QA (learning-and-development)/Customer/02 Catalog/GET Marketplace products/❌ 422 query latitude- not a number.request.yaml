@@ -1,0 +1,15 @@
+$kind: http-request
+name: "❌ 422 query latitude: not a number"
+url: "{{base_url}}/customer/marketplace/products?latitude=abc"
+method: GET
+headers:
+  Accept: application/json
+queryParams:
+  latitude: abc
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: pm.test("status 422", () => pm.expect(pm.response.code).to.be.oneOf([422]));
+    language: text/javascript
+order: 7000

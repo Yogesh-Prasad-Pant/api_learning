@@ -1,0 +1,15 @@
+$kind: http-request
+name: "❌ 422 query per_page: above max 50"
+url: "{{base_url}}/customer/shops/{{shop_slug}}/reviews?per_page=51"
+method: GET
+headers:
+  Accept: application/json
+queryParams:
+  per_page: "51"
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: pm.test("status 422", () => pm.expect(pm.response.code).to.be.oneOf([422]));
+    language: text/javascript
+order: 4000

@@ -1,0 +1,17 @@
+$kind: http-request
+name: "❌ 422 query only_trashed: not boolean"
+url: "{{base_url}}/superadmin/list?only_trashed=notbool"
+method: GET
+headers:
+  Accept: application/json
+queryParams:
+  only_trashed: notbool
+auth:
+  type: bearer
+  credentials:
+    token: "{{superadmin_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 422", () => pm.expect(pm.response.code).to.be.oneOf([422]));
+    language: text/javascript
+order: 5000

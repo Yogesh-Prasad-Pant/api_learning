@@ -1,0 +1,28 @@
+$kind: http-request
+url: "{{base_url}}/superadmin/returns/999999999/decision"
+method: POST
+headers:
+  Accept: application/json
+body:
+  type: json
+  content: |-
+    {
+      "decision": "approved",
+      "note": "ok",
+      "responsibility": "shop",
+      "items": [
+        {
+          "return_item_id": {{return_item_id}},
+          "approved_quantity": 1
+        }
+      ]
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{superadmin_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 404", () => pm.expect(pm.response.code).to.be.oneOf([404]));
+    language: text/javascript
+order: 22000

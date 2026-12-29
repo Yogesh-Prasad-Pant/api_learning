@@ -1,0 +1,24 @@
+$kind: http-request
+name: "❌ 422 payment_details: empty array"
+url: "{{base_url}}/admin/shop/payout-requests"
+method: POST
+headers:
+  Accept: application/json
+  X-Shop-Id: "{{shop_id}}"
+body:
+  type: json
+  content: |-
+    {
+      "amount": 100,
+      "payment_method": "ESEWA",
+      "payment_details": []
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{vendor_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 422", () => pm.expect(pm.response.code).to.be.oneOf([422]));
+    language: text/javascript
+order: 10000

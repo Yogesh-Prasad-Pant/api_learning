@@ -1,0 +1,27 @@
+$kind: http-request
+url: "{{base_url}}/superadmin/products/store"
+method: POST
+headers:
+  Accept: application/json
+body:
+  type: json
+  content: |-
+    {
+      "name": "QA Product {{$timestamp}}",
+      "unit": "pcs",
+      "category_id": {{category_id}},
+      "brand_id": {{brand_id}},
+      "description": "Test",
+      "video_url": "https://example.com/v",
+      "has_variants": false,
+      "global_sku": "G-{{$timestamp}}"
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{invalid_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 401", () => pm.expect(pm.response.code).to.be.oneOf([401]));
+    language: text/javascript
+order: 17000

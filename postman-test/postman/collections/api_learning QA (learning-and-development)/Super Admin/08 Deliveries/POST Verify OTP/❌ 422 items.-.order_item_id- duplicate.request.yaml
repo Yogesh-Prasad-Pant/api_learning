@@ -1,0 +1,35 @@
+$kind: http-request
+name: "❌ 422 items.*.order_item_id: duplicate"
+url: "{{base_url}}/superadmin/deliveries/{{delivery_id}}/verify-otp"
+method: POST
+headers:
+  Accept: application/json
+body:
+  type: json
+  content: |-
+    {
+      "otp": "{{delivery_otp}}",
+      "items": [
+        {
+          "order_item_id": {{order_item_id}},
+          "delivered_quantity": 1,
+          "failure_reason": null,
+          "responsibility": null
+        },
+        {
+          "order_item_id": {{order_item_id}},
+          "delivered_quantity": 1,
+          "failure_reason": null,
+          "responsibility": null
+        }
+      ]
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{superadmin_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 422", () => pm.expect(pm.response.code).to.be.oneOf([422]));
+    language: text/javascript
+order: 10000

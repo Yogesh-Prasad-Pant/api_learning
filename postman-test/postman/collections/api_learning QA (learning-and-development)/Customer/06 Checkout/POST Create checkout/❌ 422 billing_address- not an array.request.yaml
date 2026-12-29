@@ -1,0 +1,34 @@
+$kind: http-request
+name: "❌ 422 billing_address: not an array"
+url: "{{base_url}}/customer/checkout"
+method: POST
+headers:
+  Accept: application/json
+body:
+  type: json
+  content: |-
+    {
+      "customer_name": "Test User",
+      "customer_phone": "9800000000",
+      "shipping_address": {
+        "full_name": "Test User",
+        "phone": "9800000000",
+        "address_line_1": "Main Road",
+        "city": "Dhangadhi",
+        "country": "Nepal"
+      },
+      "billing_address": "text",
+      "customer_note": "Call first",
+      "payment_methods": {
+        "{{shop_id}}": "cod"
+      }
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{customer_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 422", () => pm.expect(pm.response.code).to.be.oneOf([422]));
+    language: text/javascript
+order: 11000

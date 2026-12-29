@@ -1,0 +1,32 @@
+$kind: http-request
+url: "{{base_url}}/admin/shops"
+method: POST
+headers:
+  Accept: application/json
+body:
+  type: json
+  content: |-
+    {
+      "shop_name": "QA Shop {{$timestamp}}",
+      "description": "Test shop",
+      "business_email": "shop@example.com",
+      "contact_no": "9800000004",
+      "address": "Dhangadhi",
+      "theme_color": "#336699",
+      "opening_hours": {
+        "sunday": "9-17"
+      },
+      "accepted_payment_methods": [
+        "cod",
+        "esewa"
+      ]
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{invalid_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 401", () => pm.expect(pm.response.code).to.be.oneOf([401]));
+    language: text/javascript
+order: 22000

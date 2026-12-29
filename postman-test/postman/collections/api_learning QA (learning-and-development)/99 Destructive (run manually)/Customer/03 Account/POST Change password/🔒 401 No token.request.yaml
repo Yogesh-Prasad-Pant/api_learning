@@ -1,0 +1,20 @@
+$kind: http-request
+url: "{{base_url}}/customer/change-password"
+method: POST
+headers:
+  Accept: application/json
+body:
+  type: json
+  content: |-
+    {
+      "old_password": "{{customer_password}}",
+      "new_password": "NewPassword123",
+      "new_password_confirmation": "NewPassword123"
+    }
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: pm.test("status 401", () => pm.expect(pm.response.code).to.be.oneOf([401]));
+    language: text/javascript
+order: 11000

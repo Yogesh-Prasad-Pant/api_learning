@@ -1,0 +1,20 @@
+$kind: http-request
+url: "{{base_url}}/admin/shop/orders/{{order_id}}/items/{{order_item_id}}/cancellation-request"
+method: POST
+headers:
+  Accept: application/json
+  X-Shop-Id: "{{shop_id}}"
+body:
+  type: json
+  content: |-
+    {
+      "quantity": 1,
+      "reason": "Out of stock"
+    }
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: pm.test("status 401", () => pm.expect(pm.response.code).to.be.oneOf([401]));
+    language: text/javascript
+order: 10000

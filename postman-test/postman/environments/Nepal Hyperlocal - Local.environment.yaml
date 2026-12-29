@@ -1,0 +1,32 @@
+name: Nepal Hyperlocal - Local
+values:
+  - key: base_url
+    value: ''
+  - key: customer_token
+    value: ''
+  - key: customer2_token
+    value: ''
+  - key: admin_token
+    value: ''
+  - key: admin2_token
+    value: ''
+  - key: superadmin_token
+    value: ''
+  - key: customer_id
+    value: ''
+  - key: customer2_id
+    value: ''
+  - key: admin_id
+    value: ''
+  - key: admin2_id
+    value: ''
+  - key: shop_id
+    value: ''
+  - key: product_id
+    value: ''
+  - key: address_id
+    value: ''
+  - key: checkout_id
+    value: ''
+  - key: order_id
+    value: ''

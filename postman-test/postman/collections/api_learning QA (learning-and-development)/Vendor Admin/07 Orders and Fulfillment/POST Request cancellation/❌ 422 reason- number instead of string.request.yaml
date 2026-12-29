@@ -1,0 +1,23 @@
+$kind: http-request
+name: "❌ 422 reason: number instead of string"
+url: "{{base_url}}/admin/shop/orders/{{order_id}}/items/{{order_item_id}}/cancellation-request"
+method: POST
+headers:
+  Accept: application/json
+  X-Shop-Id: "{{shop_id}}"
+body:
+  type: json
+  content: |-
+    {
+      "quantity": 1,
+      "reason": 12345
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{vendor_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 422", () => pm.expect(pm.response.code).to.be.oneOf([422]));
+    language: text/javascript
+order: 8000

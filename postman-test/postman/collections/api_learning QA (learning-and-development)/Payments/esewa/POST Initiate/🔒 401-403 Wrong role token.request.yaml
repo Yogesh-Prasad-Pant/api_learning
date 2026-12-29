@@ -1,0 +1,21 @@
+$kind: http-request
+name: 🔒 401/403 Wrong role token
+url: "{{base_url}}/payments/esewa/initiate"
+method: POST
+headers:
+  Accept: application/json
+body:
+  type: json
+  content: |-
+    {
+      "checkout_group_id": {{group_id}}
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{vendor_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 401/403", () => pm.expect(pm.response.code).to.be.oneOf([401, 403]));
+    language: text/javascript
+order: 9000

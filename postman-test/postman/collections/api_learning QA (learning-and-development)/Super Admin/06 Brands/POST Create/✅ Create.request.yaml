@@ -1,0 +1,34 @@
+$kind: http-request
+url: "{{base_url}}/superadmin/brands"
+method: POST
+headers:
+  Accept: application/json
+body:
+  type: json
+  content: |-
+    {
+      "name": "QA Brand {{$timestamp}}",
+      "slug": "qa-brand-{{$timestamp}}",
+      "website_url": "https://example.com",
+      "is_active": true,
+      "is_featured": false,
+      "order_priority": 1,
+      "meta_title": "x",
+      "meta_description": "x",
+      "meta_keywords": "x"
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{superadmin_token}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("status 200/201", () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));
+      if (pm.response.code < 300) {
+       const find = (o) => { if (!o || typeof o !== "object") return; if (!Array.isArray(o) && o.id !== undefined) return o.id; for (const v of Object.values(o)) { const r = find(v); if (r !== undefined) return r; } };
+       const j = pm.response.json(); const id = find(j.data !== undefined ? j.data : j);
+       if (id !== undefined) pm.environment.set("new_brand_id", id);
+      }
+    language: text/javascript
+order: 1000

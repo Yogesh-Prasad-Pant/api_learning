@@ -1,0 +1,23 @@
+$kind: http-request
+url: "{{base_url}}/admin/shop/category-requests"
+method: POST
+headers:
+  Accept: application/json
+  X-Shop-Id: "{{shop_id}}"
+body:
+  type: json
+  content: |-
+    {
+      "name": "QA Category",
+      "reason": "Needed",
+      "suggested_parent_id": {{category_id}}
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{invalid_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 401", () => pm.expect(pm.response.code).to.be.oneOf([401]));
+    language: text/javascript
+order: 11000

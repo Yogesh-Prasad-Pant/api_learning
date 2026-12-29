@@ -1,0 +1,26 @@
+$kind: http-request
+url: "{{base_url}}/admin/register-request"
+method: POST
+headers:
+  Accept: application/json
+body:
+  type: json
+  content: |-
+    {
+      "email": "{{new_vendor_email}}",
+      "password": "Password123",
+      "contact_no": "9800000002",
+      "address": "Dhangadhi"
+    }
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: pm.test("status 422", () => pm.expect(pm.response.code).to.be.oneOf([422]));
+    language: text/javascript
+  - type: beforeRequest
+    code: |-
+      pm.environment.set("new_vendor_email", `vendor${Date.now()}@example.com`);
+      setTimeout(() => {}, Number(pm.environment.get("throttle_delay_ms") || 21000));
+    language: text/javascript
+order: 3000

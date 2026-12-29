@@ -1,0 +1,15 @@
+$kind: http-request
+url: "{{base_url}}/admin/dashboard/chart"
+method: GET
+headers:
+  Accept: application/json
+  X-Shop-Id: "{{shop_id}}"
+auth:
+  type: bearer
+  credentials:
+    token: "{{vendor_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 200/201", () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));
+    language: text/javascript
+order: 1000

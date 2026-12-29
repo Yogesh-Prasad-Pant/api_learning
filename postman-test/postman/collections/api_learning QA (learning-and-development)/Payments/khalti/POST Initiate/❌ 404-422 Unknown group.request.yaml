@@ -1,0 +1,21 @@
+$kind: http-request
+name: ❌ 404/422 Unknown group
+url: "{{base_url}}/payments/khalti/initiate"
+method: POST
+headers:
+  Accept: application/json
+body:
+  type: json
+  content: |-
+    {
+      "checkout_group_id": 999999999
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{customer_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 404/422", () => pm.expect(pm.response.code).to.be.oneOf([404, 422]));
+    language: text/javascript
+order: 6000

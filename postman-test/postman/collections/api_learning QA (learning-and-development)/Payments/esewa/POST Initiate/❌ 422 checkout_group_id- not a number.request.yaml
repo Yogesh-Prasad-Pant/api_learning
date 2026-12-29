@@ -1,0 +1,21 @@
+$kind: http-request
+name: "❌ 422 checkout_group_id: not a number"
+url: "{{base_url}}/payments/esewa/initiate"
+method: POST
+headers:
+  Accept: application/json
+body:
+  type: json
+  content: |-
+    {
+      "checkout_group_id": "abc"
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{customer_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 422", () => pm.expect(pm.response.code).to.be.oneOf([422]));
+    language: text/javascript
+order: 4000

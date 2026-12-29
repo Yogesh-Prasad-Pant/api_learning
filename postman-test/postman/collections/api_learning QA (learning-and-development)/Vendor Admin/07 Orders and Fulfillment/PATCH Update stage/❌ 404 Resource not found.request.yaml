@@ -1,0 +1,21 @@
+$kind: http-request
+url: "{{base_url}}/admin/shop/orders/999999999/fulfillment/status"
+method: PATCH
+headers:
+  Accept: application/json
+  X-Shop-Id: "{{shop_id}}"
+body:
+  type: json
+  content: |-
+    {
+      "status": "processing"
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{vendor_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 404", () => pm.expect(pm.response.code).to.be.oneOf([404]));
+    language: text/javascript
+order: 8000

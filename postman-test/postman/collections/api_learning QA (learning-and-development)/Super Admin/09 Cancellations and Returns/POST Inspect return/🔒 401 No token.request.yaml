@@ -1,0 +1,24 @@
+$kind: http-request
+url: "{{base_url}}/superadmin/returns/{{return_id}}/inspection"
+method: POST
+headers:
+  Accept: application/json
+body:
+  type: json
+  content: |-
+    {
+      "items": [
+        {
+          "return_item_id": {{return_item_id}},
+          "received_quantity": 1,
+          "condition": "resalable"
+        }
+      ]
+    }
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: pm.test("status 401", () => pm.expect(pm.response.code).to.be.oneOf([401]));
+    language: text/javascript
+order: 15000

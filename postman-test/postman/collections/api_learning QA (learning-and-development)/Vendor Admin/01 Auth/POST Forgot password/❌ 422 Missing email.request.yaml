@@ -1,0 +1,18 @@
+$kind: http-request
+url: "{{base_url}}/admin/forgot-password"
+method: POST
+headers:
+  Accept: application/json
+body:
+  type: json
+  content: "{}"
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: pm.test("status 422", () => pm.expect(pm.response.code).to.be.oneOf([422]));
+    language: text/javascript
+  - type: beforeRequest
+    code: setTimeout(() => {}, Number(pm.environment.get("throttle_delay_ms") || 21000));
+    language: text/javascript
+order: 3000

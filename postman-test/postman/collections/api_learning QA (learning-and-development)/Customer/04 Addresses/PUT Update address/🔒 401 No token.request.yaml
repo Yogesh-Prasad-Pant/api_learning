@@ -1,0 +1,26 @@
+$kind: http-request
+url: "{{base_url}}/customer/addresses/{{address_id}}"
+method: PUT
+headers:
+  Accept: application/json
+body:
+  type: json
+  content: |-
+    {
+      "full_name": "Test User",
+      "phone": "9800000000",
+      "address_line_1": "Main Road",
+      "address_line_2": "Ward 1",
+      "city": "Dhangadhi",
+      "state": "Sudurpashchim",
+      "postal_code": "10900",
+      "country": "Nepal",
+      "is_default": false
+    }
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: pm.test("status 401", () => pm.expect(pm.response.code).to.be.oneOf([401]));
+    language: text/javascript
+order: 19000

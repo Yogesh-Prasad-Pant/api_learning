@@ -1,0 +1,16 @@
+$kind: http-request
+name: 🔒 401/403 Wrong role token
+url: "{{base_url}}/admin/products/global/image/{{product_id}}"
+method: POST
+headers:
+  Accept: application/json
+  X-Shop-Id: "{{shop_id}}"
+auth:
+  type: bearer
+  credentials:
+    token: "{{customer_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 401/403", () => pm.expect(pm.response.code).to.be.oneOf([401, 403]));
+    language: text/javascript
+order: 5000

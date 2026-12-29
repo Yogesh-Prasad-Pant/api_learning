@@ -1,0 +1,29 @@
+$kind: http-request
+name: "❌ 422 is_featured: not boolean"
+url: "{{base_url}}/superadmin/brands"
+method: POST
+headers:
+  Accept: application/json
+body:
+  type: json
+  content: |-
+    {
+      "name": "QA Brand {{$timestamp}}",
+      "slug": "qa-brand-{{$timestamp}}",
+      "website_url": "https://example.com",
+      "is_active": true,
+      "is_featured": "notbool",
+      "order_priority": 1,
+      "meta_title": "x",
+      "meta_description": "x",
+      "meta_keywords": "x"
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{superadmin_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 422", () => pm.expect(pm.response.code).to.be.oneOf([422]));
+    language: text/javascript
+order: 11000

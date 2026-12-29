@@ -1,0 +1,28 @@
+$kind: http-request
+name: "❌ 422 items.*.order_item_id: not a number"
+url: "{{base_url}}/admin/shop/orders/{{order_id}}/fulfillment/decisions"
+method: POST
+headers:
+  Accept: application/json
+  X-Shop-Id: "{{shop_id}}"
+body:
+  type: json
+  content: |-
+    {
+      "items": [
+        {
+          "order_item_id": "abc",
+          "accepted_quantity": 1,
+          "rejection_reason": null
+        }
+      ]
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{vendor_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 422", () => pm.expect(pm.response.code).to.be.oneOf([422]));
+    language: text/javascript
+order: 6000

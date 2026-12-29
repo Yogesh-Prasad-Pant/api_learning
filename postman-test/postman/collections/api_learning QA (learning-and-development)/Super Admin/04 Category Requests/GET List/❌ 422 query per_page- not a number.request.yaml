@@ -1,0 +1,17 @@
+$kind: http-request
+name: "❌ 422 query per_page: not a number"
+url: "{{base_url}}/superadmin/category-requests?per_page=abc"
+method: GET
+headers:
+  Accept: application/json
+queryParams:
+  per_page: abc
+auth:
+  type: bearer
+  credentials:
+    token: "{{superadmin_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 422", () => pm.expect(pm.response.code).to.be.oneOf([422]));
+    language: text/javascript
+order: 3000

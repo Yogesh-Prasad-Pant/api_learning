@@ -1,0 +1,33 @@
+$kind: http-request
+url: "{{base_url}}/superadmin/categories"
+method: POST
+headers:
+  Accept: application/json
+body:
+  type: json
+  content: |-
+    {
+      "name": "QA Cat {{$timestamp}}",
+      "slug": "qa-cat-{{$timestamp}}",
+      "icon": "box",
+      "description": "x",
+      "meta_title": "x",
+      "is_active": true,
+      "is_featured": false,
+      "is_menu": false,
+      "order_priority": 1,
+      "commission_rate": 10,
+      "attributes": {
+        "size": [
+          "S",
+          "M"
+        ]
+      }
+    }
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: pm.test("status 401", () => pm.expect(pm.response.code).to.be.oneOf([401]));
+    language: text/javascript
+order: 22000

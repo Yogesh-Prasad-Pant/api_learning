@@ -1,0 +1,29 @@
+$kind: http-request
+name: "❌ 422 note: number instead of string"
+url: "{{base_url}}/superadmin/returns/{{return_id}}/decision"
+method: POST
+headers:
+  Accept: application/json
+body:
+  type: json
+  content: |-
+    {
+      "decision": "approved",
+      "note": 12345,
+      "responsibility": "shop",
+      "items": [
+        {
+          "return_item_id": {{return_item_id}},
+          "approved_quantity": 1
+        }
+      ]
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{superadmin_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 422", () => pm.expect(pm.response.code).to.be.oneOf([422]));
+    language: text/javascript
+order: 5000

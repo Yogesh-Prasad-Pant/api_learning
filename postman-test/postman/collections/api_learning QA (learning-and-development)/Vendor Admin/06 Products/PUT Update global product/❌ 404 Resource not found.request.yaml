@@ -1,0 +1,30 @@
+$kind: http-request
+url: "{{base_url}}/admin/products/global/999999999"
+method: PUT
+headers:
+  Accept: application/json
+  X-Shop-Id: "{{shop_id}}"
+body:
+  type: json
+  content: |-
+    {
+      "name": "QA Global",
+      "category_id": {{category_id}},
+      "brand_id": {{brand_id}},
+      "unit": "pcs",
+      "description": "x",
+      "video_url": "https://example.com/v",
+      "attributes": {
+        "color": "red"
+      },
+      "has_variants": false
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{vendor_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 404", () => pm.expect(pm.response.code).to.be.oneOf([404]));
+    language: text/javascript
+order: 19000

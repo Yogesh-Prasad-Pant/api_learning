@@ -1,0 +1,22 @@
+$kind: http-request
+url: "{{base_url}}/customer/cart"
+method: POST
+headers:
+  Accept: application/json
+  X-Session-ID: "{{session_id}}"
+body:
+  type: json
+  content: |-
+    {
+      "shop_product_id": {{shop_product_id}},
+      "quantity": 1
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{vendor_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 403", () => pm.expect(pm.response.code).to.be.oneOf([403]));
+    language: text/javascript
+order: 10000

@@ -1,0 +1,23 @@
+$kind: http-request
+name: 🔒 401/403 Wrong role token
+url: "{{base_url}}/superadmin/reviews/reports/{{report_id}}"
+method: PATCH
+headers:
+  Accept: application/json
+body:
+  type: json
+  content: |-
+    {
+      "status": "reviewed",
+      "moderation_note": "ok",
+      "review_status": "hidden"
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{vendor_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 401/403", () => pm.expect(pm.response.code).to.be.oneOf([401, 403]));
+    language: text/javascript
+order: 10000

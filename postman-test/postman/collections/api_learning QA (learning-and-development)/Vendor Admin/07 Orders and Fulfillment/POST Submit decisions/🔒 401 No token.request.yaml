@@ -1,0 +1,25 @@
+$kind: http-request
+url: "{{base_url}}/admin/shop/orders/{{order_id}}/fulfillment/decisions"
+method: POST
+headers:
+  Accept: application/json
+  X-Shop-Id: "{{shop_id}}"
+body:
+  type: json
+  content: |-
+    {
+      "items": [
+        {
+          "order_item_id": {{order_item_id}},
+          "accepted_quantity": 1,
+          "rejection_reason": null
+        }
+      ]
+    }
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: pm.test("status 401", () => pm.expect(pm.response.code).to.be.oneOf([401]));
+    language: text/javascript
+order: 15000

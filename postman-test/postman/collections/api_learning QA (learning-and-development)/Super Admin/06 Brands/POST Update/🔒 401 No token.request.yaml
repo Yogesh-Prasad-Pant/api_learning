@@ -1,0 +1,26 @@
+$kind: http-request
+url: "{{base_url}}/superadmin/brands/{{new_brand_id}}"
+method: POST
+headers:
+  Accept: application/json
+body:
+  type: json
+  content: |-
+    {
+      "name": "QA Brand {{$timestamp}}",
+      "slug": "qa-brand-{{$timestamp}}",
+      "website_url": "https://example.com",
+      "is_active": true,
+      "is_featured": false,
+      "order_priority": 1,
+      "meta_title": "x",
+      "meta_description": "x",
+      "meta_keywords": "x"
+    }
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: pm.test("status 401", () => pm.expect(pm.response.code).to.be.oneOf([401]));
+    language: text/javascript
+order: 17000

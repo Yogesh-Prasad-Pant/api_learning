@@ -1,0 +1,21 @@
+$kind: http-request
+url: "{{base_url}}/admin/shop/orders/{{order_id}}/items/{{order_item_id}}/cancellation-request"
+method: POST
+headers:
+  Accept: application/json
+body:
+  type: json
+  content: |-
+    {
+      "quantity": 1,
+      "reason": "Out of stock"
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{vendor_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 422", () => pm.expect(pm.response.code).to.be.oneOf([422]));
+    language: text/javascript
+order: 14000

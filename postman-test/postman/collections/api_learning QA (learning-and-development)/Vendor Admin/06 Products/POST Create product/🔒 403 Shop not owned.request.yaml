@@ -1,0 +1,36 @@
+$kind: http-request
+url: "{{base_url}}/admin/products/store"
+method: POST
+headers:
+  Accept: application/json
+  X-Shop-Id: "999999999"
+body:
+  type: json
+  content: |-
+    {
+      "name": "QA Product {{$timestamp}}",
+      "unit": "pcs",
+      "category_id": {{category_id}},
+      "brand_id": {{brand_id}},
+      "description": "Test",
+      "video_url": "https://example.com/v",
+      "has_variants": false,
+      "price": 500,
+      "stock": 20,
+      "sale_price": 450,
+      "min_order": 1,
+      "max_order": 5,
+      "sale_start": "2027-01-01",
+      "sale_end": "2027-02-01",
+      "is_available": true,
+      "shop_sku": "SKU-{{$timestamp}}"
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{vendor_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 403", () => pm.expect(pm.response.code).to.be.oneOf([403]));
+    language: text/javascript
+order: 41000

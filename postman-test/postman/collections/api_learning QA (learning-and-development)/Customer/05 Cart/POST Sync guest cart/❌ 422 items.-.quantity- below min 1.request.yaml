@@ -1,0 +1,26 @@
+$kind: http-request
+name: "❌ 422 items.*.quantity: below min 1"
+url: "{{base_url}}/customer/cart/sync"
+method: POST
+headers:
+  Accept: application/json
+body:
+  type: json
+  content: |-
+    {
+      "items": [
+        {
+          "shop_product_id": {{shop_product_id}},
+          "quantity": 0
+        }
+      ]
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{customer_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 422", () => pm.expect(pm.response.code).to.be.oneOf([422]));
+    language: text/javascript
+order: 9000

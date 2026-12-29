@@ -1,0 +1,18 @@
+$kind: http-request
+name: "❌ 422 query sort_by: value not allowed"
+url: "{{base_url}}/admin/products/all?sort_by=invalid_value"
+method: GET
+headers:
+  Accept: application/json
+  X-Shop-Id: "{{shop_id}}"
+queryParams:
+  sort_by: invalid_value
+auth:
+  type: bearer
+  credentials:
+    token: "{{vendor_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 422", () => pm.expect(pm.response.code).to.be.oneOf([422]));
+    language: text/javascript
+order: 14000

@@ -1,0 +1,26 @@
+$kind: http-request
+name: 🔒 401/403 Wrong role token
+url: "{{base_url}}/superadmin/refunds/{{refund_id}}/status"
+method: PATCH
+headers:
+  Accept: application/json
+body:
+  type: json
+  content: |-
+    {
+      "status": "processing",
+      "admin_note": "ok",
+      "gateway_reference": "REF-1",
+      "gateway_response": {
+        "code": "00"
+      }
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{vendor_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 401/403", () => pm.expect(pm.response.code).to.be.oneOf([401, 403]));
+    language: text/javascript
+order: 12000

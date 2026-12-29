@@ -1,0 +1,13 @@
+$kind: http-request
+url: "{{base_url}}/customer/cart/count"
+method: GET
+headers:
+  Accept: application/json
+  X-Session-ID: "{{session_id}}"
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: pm.test("status 200/201", () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));
+    language: text/javascript
+order: 1000

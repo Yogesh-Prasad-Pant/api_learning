@@ -1,0 +1,28 @@
+$kind: http-request
+name: "❌ 422 has_variants: not boolean"
+url: "{{base_url}}/superadmin/products/store"
+method: POST
+headers:
+  Accept: application/json
+body:
+  type: json
+  content: |-
+    {
+      "name": "QA Product {{$timestamp}}",
+      "unit": "pcs",
+      "category_id": {{category_id}},
+      "brand_id": {{brand_id}},
+      "description": "Test",
+      "video_url": "https://example.com/v",
+      "has_variants": "notbool",
+      "global_sku": "G-{{$timestamp}}"
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{superadmin_token}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status 422", () => pm.expect(pm.response.code).to.be.oneOf([422]));
+    language: text/javascript
+order: 13000
