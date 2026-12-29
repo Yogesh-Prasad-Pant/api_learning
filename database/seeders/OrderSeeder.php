@@ -87,7 +87,8 @@ class OrderSeeder extends Seeder
                     
                     // Required Product Snapshots
                     'product_name'     => $inventory->product->name ?? 'Sample Product',
-                    'product_sku'      => $inventory->product->sku ?? null,
+                    'shop_sku' => $inventory->shop_sku ?? null,
+                    'global_sku' => $inventory->product->sku ?? null,
 
                     // Financials & Quantities
                     'quantity'         => $quantity,
