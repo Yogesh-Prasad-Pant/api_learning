@@ -1,6 +1,6 @@
 # Nepal Hyperlocal API Reference
 
-This document describes the routes currently declared by the repository's customer, vendor, super-admin and payment route files, together with request contracts verified in their controllers. It is an implementation reference, not a promise of unimplemented features.
+This document describes the routes currently declared by the repository's customer, vendor, super-admin and payment route files, together with request contracts checked against their controllers. It is an implementation reference, not a promise of unimplemented features.
 
 ## 1. Base URL and conventions
 
@@ -34,16 +34,46 @@ Validation failures generally return HTTP 422 with field errors. Authorization f
 | Method | Endpoint | Purpose | Request |
 |---|---|---|---|
 | GET | `/customer/categories` | List public categories | No body |
-| GET | `/customer/brands` | List public brands | Query filters are controller-dependent |
+| GET | `/customer/brands` | List public brands | Query: `search`, `featured`, `per_page` |
 | GET | `/customer/brands/{slug}` | View a brand by slug | URL slug |
-| GET | `/customer/shops/{slug}` | Public shop storefront | URL slug |
-| GET | `/customer/marketplace/products` | Browse marketplace products | Query filters supported by marketplace controller |
+| GET | `/customer/shops/{slug}` | Public shop storefront | URL slug; optional `search`, `category_id` |
+| GET | `/customer/marketplace/products` | Browse marketplace products | Query filters listed below |
 | GET | `/customer/shops/{slug}/reviews` | Public reviews for a shop | URL slug; pagination/filtering as supported by controller |
 | GET | `/customer/products/{slug}/reviews` | Public reviews for a product | URL slug; pagination/filtering as supported by controller |
 | POST | `/customer/register` | Create customer account and issue token | JSON |
 | POST | `/customer/login` | Authenticate customer and issue token | JSON |
 | POST | `/customer/forgot-password` | Request email reset code | JSON |
 | POST | `/customer/reset-password` | Reset password with email code | JSON |
+
+**Public brand listing query parameters**
+
+- `search`: optional text matched against brand name or slug.
+- `featured`: optional boolean-like filter; when true, returns featured brands only.
+- `per_page`: optional page size; defaults to 20 and is clamped to 1–100.
+- Only active brands are returned. There is no public `is_active` query filter.
+
+**Public shop storefront query parameters**
+
+- `search`: optional string, maximum 100 characters; searches product name and shop-specific SKU.
+- `category_id`: optional integer referring to an existing category.
+- The product inventory is paginated at 16 records per page.
+- The response also includes up to 6 currently eligible sale products in `sale_products`.
+- The endpoint is `/customer/shops/{slug}`. A public `GET /customer/shops` shop-directory endpoint is not defined in the current customer routes.
+
+**Marketplace product query parameters**
+
+| Parameter | Validation / behavior |
+|---|---|
+| `q` | Optional string, max 100; searches product name/description and shop name |
+| `category_id` | Optional integer; must exist in `categories.id` |
+| `brand_id` | Optional integer; must exist in `brands.id` |
+| `latitude` | Numeric from -90 to 90; required when `longitude` is supplied |
+| `longitude` | Numeric from -180 to 180; required when `latitude` is supplied |
+| `radius` | Optional numeric value from 1 to 100 km; defaults to 10 km |
+| `sort` | `nearest`, `cheapest`, `expensive`, or `latest` |
+| `per_page` | Integer from 1 to 100; defaults to 20 |
+
+When coordinates are supplied, the marketplace filters shops to the requested radius and can sort by distance. Without coordinates, `nearest` falls back to latest listings. The default ordering is nearest when coordinates are present and latest otherwise. Only available, in-stock listings from active shops with active, KYC-verified and authorized owners are returned.
 
 Customer registration body:
 
@@ -321,9 +351,9 @@ Vendor write routes are protected by `auth:admin` and `vendor.active_for_writes`
 | PATCH | `/admin/shop/toggle-open` | Toggle physical shop open state |
 | DELETE | `/admin/shop/profile` | Request guarded shop soft deletion |
 
-Shop creation requires `shop_name` and `description`. Optional fields: `business_email`, `contact_no`, `address`, `theme_color`, `opening_hours` (array), `logo` (image max 2 MB), `cover_image` (image max 4 MB), and `accepted_payment_methods` (array). Accepted method values are `cod`, `khalti`, `esewa`, or `not_supported`; `not_supported` cannot be combined with other values.
+Shop creation requires `shop_name` and `description`. Optional fields: `business_email`, `contact_no`, `address`, `theme_color`, `opening_hours` (array), `logo` (image max 2 MB), `cover_image` (image max 4 MB), and `accepted_payment_methods` (array, if supplied it must contain at least one value). Accepted method values are `cod`, `khalti`, `esewa`, or `not_supported`; values must be distinct, and `not_supported` cannot be combined with other values.
 
-Shop update accepts partial `shop_name`, `description`, `theme_color`, `business_email`, `contact_no`, `address`, `map_location`, `latitude`, `longitude`, `opening_hours`, `social_links`, `meta_title`, `meta_description`, and `accepted_payment_methods`. Branding upload fields are `logo` and `cover_image`.
+Shop update accepts partial `shop_name`, `description`, `theme_color`, `business_email`, `contact_no`, `address`, `map_location`, `latitude`, `longitude`, `opening_hours`, `social_links`, `meta_title`, `meta_description`, and `accepted_payment_methods`. The payment-method array follows the same allowed values and exclusivity rule. Branding upload fields are `logo` and `cover_image`.
 
 `is_open` represents whether customers can physically visit the shop; it is not the online-order availability switch. Shop deletion is blocked while the shop has unresolved order, return, refund, payout, reservation or payment obligations.
 
@@ -354,7 +384,9 @@ The first route requires vendor write authorization; the shop-scoped dashboard r
 | DELETE | `/admin/products/global/{product_id}` | Soft-delete global product when authorized |
 | DELETE | `/admin/products/global/force-delete/{product_id}` | Permanently remove eligible global product |
 
-The shared `POST /admin/products/store` body supports either attaching an existing `product_id` or creating a new catalogue product using `name` and `unit`. Shop-scoped creation requires `price` and `stock`. Other supported fields include `category_id`, `brand_id`, `description`, `video_url`, `has_variants`, `attributes`, `catalog_image`, `local_image`, `sale_price`, `min_order`, `max_order`, `sale_start`, `sale_end`, `is_available`, `global_sku` (super-admin only) and `shop_sku` (shop scoped). Image uploads use multipart form data. Global SKU is not vendor-editable.
+The shared `POST /admin/products/store` body supports either attaching an existing `product_id` or creating a new catalogue product using `name` and `unit`. When `product_id` is supplied, `name` and `unit` are not required; when creating a new catalogue product, both are required. Shop-scoped creation requires `price` and `stock`; without an assigned shop, those fields are optional. `global_sku` is allowed only for a super-admin and is prohibited for vendors. `shop_sku` is allowed only when a shop is assigned and is prohibited otherwise.
+
+Other supported fields include `category_id`, `brand_id`, `description`, `video_url`, `has_variants`, `attributes`, `catalog_image`, `local_image`, `sale_price`, `min_order`, `max_order`, `sale_start`, `sale_end`, and `is_available`. `sale_price` must be lower than `price`; if one sale date is supplied, the paired date is required, and `sale_end` must be after `sale_start`. Image uploads use multipart form data. Catalogue and local images are limited to JPEG/PNG/JPG/WEBP and 2 MB each.
 
 Listing filters on `GET /admin/products/all` include `q`, `price`, `min_price`, `max_price`, `status` (`out_of_stock`, `low_stock`, `inactive`, `active`), `category_id`, `brand_id`, `sort_by` (`price`, `stock`, `created_at`, `updated_at`), `sort_order` (`asc`/`desc`) and `per_page` (1–100).
 
@@ -390,7 +422,7 @@ Shop quantity-decision body: `{"items":[{"order_item_id":456,"accepted_quantity"
 | PATCH | `/admin/notifications/read-all` | Mark all notifications read |
 | DELETE | `/admin/notifications/{id}` | Delete notification |
 
-Category request body: `name` (required, max 255), `reason` (optional, max 1000), `suggested_parent_id` (optional active category ID). Only pending requests can be edited or deleted.
+Category request body: `name` (required, max 255), `reason` (optional, max 1000), `suggested_parent_id` (optional integer referring to an active, non-deleted category). Vendor request listing accepts `per_page` (default 15; no explicit maximum is applied in this controller). Only pending requests can be edited or deleted.
 
 Payout request body: `{"amount":"500.00","payment_method":"BANK_TRANSFER","payment_details":{"account_name":"Account holder","bank_name":"Bank","account_number":"0000000000"}}`. Required fields are `amount` (numeric, two decimal places, minimum 100), `payment_method` (`ESEWA`, `KHALTI`, or `BANK_TRANSFER`) and non-empty `payment_details` array. Amount cannot exceed available shop balance, and only one pending request per shop is allowed. Do not treat a payout request as an immediate bank transfer: platform approval and status processing are separate. Super-admin status body accepts `approved`, `rejected`, or `completed`, plus optional `admin_note` (max 500).
 
@@ -412,7 +444,7 @@ Every route in this section requires `auth:admin` and `super_admin`.
 | POST | `/superadmin/restore/{id}` | Restore soft-deleted vendor |
 | PATCH | `/superadmin/business-authorization/{id}` | Change vendor business authorization |
 
-KYC status body: `{"status":"rejected","reason":"Document is unreadable"}`; status is `verified`, `rejected`, or `pending`, and reason is required when rejected (max 255). Account status body: `{"status":"suspended"}`; values are `active`, `pending`, or `suspended`. Business authorization body: `{"is_verified":true}`; granting it requires active account status and verified KYC. Vendor list query filters include `search`, `status`, `kyc_status`, and `only_trashed`. KYC document type is `id_proof` or `license`. KYC documents are private files; use the authenticated endpoint rather than attempting to construct a public storage URL. Permanent vendor deletion currently returns HTTP 409 and is disabled.
+KYC status body: `{"status":"rejected","reason":"Document is unreadable"}`; status is `verified`, `rejected`, or `pending`, and reason is required when rejected (max 255). Account status body: `{"status":"suspended"}`; values are `active`, `pending`, or `suspended`. Business authorization body: `{"is_verified":true}`; granting it requires active account status and verified KYC. Vendor list query filters include `search`, `status`, `kyc_status`, and `only_trashed`. Pagination is fixed at 10 records per page. KYC document type is `id_proof` or `license`. KYC documents are private files; use the authenticated endpoint rather than attempting to construct a public storage URL. Permanent vendor deletion currently returns HTTP 409 and is disabled.
 
 ### 4.2 Payouts and refunds
 
@@ -437,7 +469,7 @@ Refund status body:
 }
 ```
 
-Allowed transitions: pending → processing; processing → completed/failed; failed → processing. Completed is terminal. For manual COD refunds, record transfer details in `admin_note` before completion. For eSewa/Khalti refunds, a confirmed `gateway_reference` is required before completion. This endpoint records refund processing/status; it does not itself call a gateway refund API.
+`status` is required and accepts `processing`, `completed`, or `failed` in the update action. `admin_note` is optional, nullable text up to 2000 characters. `gateway_reference` is optional, nullable text up to 255 characters. `gateway_response` is optional, nullable array. Allowed transitions: pending → processing; processing → completed/failed; failed → processing. Completed is terminal. For manual COD refunds, record transfer details in `admin_note` before completion. For eSewa/Khalti refunds, a confirmed `gateway_reference` is required before completion. This endpoint records refund processing/status; it does not itself call a gateway refund API.
 
 ### 4.3 Category requests and catalogue
 
@@ -462,11 +494,11 @@ Allowed transitions: pending → processing; processing → completed/failed; fa
 | PUT/POST | `/superadmin/brands/{brand}` | Update brand |
 | DELETE | `/superadmin/brands/{brand}` | Delete eligible brand |
 
+Super-admin category-request listing accepts optional `status` (`pending`, `approved`, `rejected`) and `per_page` (integer 1–100; default 15). Category approval body: `name` (required, max 255), optional `parent_id` (active, non-deleted category), `commission_rate` (0–100), and `admin_note` (max 500). Rejection requires `admin_note` (max 500).
+
 Category create/update accepts `name`, `slug`, `parent_id`, `image`, `banner`, `icon`, `description`, SEO fields, `is_active`, `is_featured`, `is_menu`, `order_priority`, `commission_rate`, and `attributes`. Name is required on create; update is partial. Category deletion is blocked while child categories or products reference it.
 
-Category approval body: `name` (required), optional `parent_id`, `commission_rate` (0–100), and `admin_note`. Rejection requires `admin_note`.
-
-Brand create requires `name` and `slug` (slug is generated from name when omitted by the controller); optional fields include `logo`, `banner`, `is_active`, `is_featured`, `order_priority`, `website_url`, `meta_title` and `meta_description`. Images are multipart uploads. A brand already referenced by products should be deactivated rather than deleted.
+Brand create requires `name`; `slug` is optional and generated from name when omitted by the controller. Optional fields include `logo`, `banner`, `is_active`, `is_featured`, `order_priority`, `website_url`, `meta_title` and `meta_description`. Images are multipart uploads. A brand already referenced by products should be deactivated rather than deleted.
 
 ### 4.4 Delivery operations
 
